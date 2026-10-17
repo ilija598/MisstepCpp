@@ -21,7 +21,7 @@ Open an x64 Native Tools Command Prompt for VS 2022 or PowerShell with the Visua
 
     .\build-vs2022-x64\Debug\misstep_smoke.exe
 
-The default maze is 31 by 25 cells. R generates a new seed; T reproduces the current seed. The terminal prints seed, size, start, exit, a row-major matrix (`0` wall, `1` walkable, `S` start, `E` exit), and topology metrics. Each playable run overwrites `debug/start_matrix.txt` with strictly binary rows and `debug/start_matrix_visual.txt` with the annotated rows, each including a final newline. No end matrix is written.
+The default maze is 31 by 25 cells. R generates a new seed; T reproduces the current seed. The terminal prints seed, size, start, exit, a row-major matrix (`0` wall, `1` walkable, `S` start, `E` exit), and topology metrics. Each playable run overwrites `debug/start_matrix.txt` with strictly binary rows and `debug/start_matrix_visual.txt` with the annotated rows, each including a final newline. `debug/end_matrix.txt` begins with the same binary topology and is overwritten after each successful SHIFT.
 
 Run the deterministic validation sweep:
 
@@ -49,12 +49,17 @@ Inspect a specific 31x25 seed without launching a window or overwriting the run 
 - F3: Medium scale (CELL_SIZE 3.0, WALL_HEIGHT 3.0); default
 - F4: Large scale (CELL_SIZE 4.0, WALL_HEIGHT 3.0)
 - F5: toggle the floor-level shortest-route debug guide (on by default)
-- F6: show or hide extra MISSTEP cell/dead-end details (on by default); state and timers remain visible
+- F6: show or hide extra MISSTEP cell, reference revision, active junction/branch, and suppression details (on by default); state and timers remain visible
 - FPS appears in the upper-right corner
 
 The exit is shown as a bright green marker. Reaching within 1.4 world units in X/Z completes the run and freezes movement and the elapsed timer. Press R to start a new maze or T to replay the same seed after escaping. `--route-test` runs headless BFS, grid conversion, exit-distance, and lifecycle checks.
 
-MISSTEP detection is diagnostic only. A wrong branch committed at a junction is measured against the route fixed at run start. Depth four starts a five-second confirmation; an off-route dead end can start its own five-second confirmation sooner. Returning to the valid route cancels a pending event. Confirmed events print `[MISSTEP_CONFIRMED]` with cell, depth, reason and elapsed time. Each confirmation starts a separate 15-second MISSTEP cooldown; new grace timers and confirmations are blocked until it expires, and the same incident cannot confirm twice. The HUD shows the grace and cooldown separately. SHIFT is not implemented, and no walls change. `--misstep-test` checks generated-maze decision and timer scenarios.
+MISSTEP detection measures a wrong junction branch against the route fixed at run start. Depth four starts a five-second confirmation; an off-route dead end can start its own five-second confirmation sooner. Returning to the valid route cancels a pending event. Each confirmation starts a 15-second MISSTEP cooldown and makes one SHIFT attempt. SHIFT closes one nearby corridor cell and opens one nearby wall only when the complete pair passes topology and player-clearance checks. A successful closure is tinted red, the F5 guide and route reference rebuild, and the full current maze prints to the console with S/E markers. `debug/end_matrix.txt` records the matching binary topology. Failed attempts print a reason without a new matrix. The original `debug/start_matrix.txt` and `debug/start_matrix_visual.txt` remain the run-start snapshots. `--misstep-test` and `--shift-test` check the detector and transaction separately.
+
+Gameplay uses the ORIGINAL SHIFT candidate strategy. QUALITY is an experimental
+A/B strategy and is not enabled for ordinary runs. See
+`docs/SHIFT_QUALITY_AB_TEST.md` and `docs/MIGRATION_PLAN.md` for results and
+the current known issues.
 
 Exit placement first considers reachable interior cells in the bottom quarter of interior rows and the right half of interior columns, with BFS distance at least 26. For 31x25, this means `x >= 16` and `y >= 18`, excluding the border. Within the selected candidate group, the greatest BFS distance wins; ties use greater Manhattan distance, then squared Euclidean distance, then `(y,x)`. If the preferred group is empty, fallback order is: any interior cell meeting the 26-step minimum; then any reachable cell in the preferred region; then any reachable interior cell. Each fallback is labeled in the metrics. The exit selection never changes the binary grid. `--validate` reports exit-region failures and placement fallbacks separately from generator-quality fallbacks.
 

@@ -44,13 +44,13 @@ The audit used the source modules listed below, the local asset inventory, and t
 | Player camera/movement | Sprint and stamina v2 implemented; remaining movement parity pending | Inline mouse look, normalized WASD, walking/sprinting and scaled speed. `src/stamina_state.hpp` keeps Python's baseline drain and regeneration delay but uses the approved C++ fatigue and exhaustion rules described below. Jump and gravity remain absent. Axis-separated collision permits simple sliding, but does not match Python's swept contact/projection/depenetration pipeline. |
 | Floor/walls | Implemented, gameplay check needed | Raylib floor and gray wall cubes. No textures, wall frames/chunking, dynamic collision rebuild or production renderer parity. |
 | Start | Implemented, basic check | Spawn uses maze start and faces an adjacent walkable cell. |
-| Exit/route | Implemented, automated tests pass; gameplay check needed | `src/route_tracker.hpp/.cpp` provides BFS shortest paths, centered world-to-cell mapping, cell-change route refresh and the Python XZ threshold. `src/main.cpp` draws a raylib primitive marker, completes the run and optionally draws the route. There is no SHIFT yet, so route refresh currently occurs on cell changes and run reset. |
+| Exit/route | Implemented, automated tests pass; gameplay check needed | `src/route_tracker.hpp/.cpp` provides BFS shortest paths, centered world-to-cell mapping, cell-change route refresh and the Python XZ threshold. `src/main.cpp` draws a raylib primitive marker, completes the run and optionally draws the route. The live guide updates on cell changes and rebuilds after committed SHIFT. |
 | Lifecycle/restart | Implemented, automated tests pass; gameplay check needed | `src/game_lifecycle.hpp` models Playing/Completed/RestartPending/Closing and freezes/resets elapsed time. R starts a new seed and T replays the current seed, including from Completed. Caught/loss state awaits enemy implementation. |
-| MISSTEP/wrong-route detection | Implemented, automated tests pass; gameplay check needed | `src/misstep_detector.hpp/.cpp` keeps the run-start valid route, arrival-aware junction choice, wrong-route graph depth, normal/dead-end grace, consumed-branch and excursion latches. `src/main.cpp` shows F6 diagnostics and logs one-shot confirmations. No SHIFT request or topology changes; chase escalation awaits enemy AI. |
-| SHIFT | Missing, intentionally deferred until port | No topology transaction, safety validation, cooldown, delayed closure, renderer/collider refresh or rollback. Loop generation is unrelated. |
+| MISSTEP/wrong-route detection | Implemented, automated tests pass; gameplay check needed | `src/misstep_detector.hpp/.cpp` keeps a fixed reference route until successful SHIFT, tracks current graph depth, re-arms an unconfirmed junction after retreat, applies normal/dead-end grace, and separates consumed branches from the 15-second cooldown. `src/main.cpp` shows F6 state and one-shot confirmation/SHIFT diagnostics. Enemy chase escalation remains inactive. |
+| SHIFT | Initial persistent pair port implemented, automated tests pass; gameplay check needed | `src/shift_system.hpp/.cpp` uses Python's ordered local close/open search and validates a temporary grid before atomic commit. Raylib render/collision queries read the live grid; F5 and detection routes rebuild on success. The approved 15-second MISSTEP cooldown starts on confirmation. ORIGINAL remains the gameplay strategy; QUALITY is experimental and exercised only by A/B tests. Enemy occupancy is prepared but inactive. |
 | Enemy | Missing | No actor, perception, state machine, navigation or catch condition. |
-| Difficulty/debug/logs | Partial | HUD, seed/metrics, binary console matrix, run-start `debug/start_matrix.txt`, `--validate`, `--samples`, `--inspect-seed`; no config profile mapping, persistent event log, end matrix or equivalent profiler. |
-| Menus/end states/assets/audio | Missing/deferred | No menu, escape/caught UI, restart button, texture/model/audio/animation integration. |
+| Difficulty/debug/logs | Partial | HUD, seed/metrics, annotated console matrix, binary and visual run-start snapshots, binary `debug/end_matrix.txt` after SHIFT, transition logs and validation modes exist. Config profile mapping, persistent event log and equivalent profiler remain absent. |
+| Menus/end states/assets/audio | Partial/deferred | Escape message and R/T restart exist; main menu, caught state, restart button, texture/model/audio/animation integration remain absent. |
 | LLM/multiplayer | Deferred | Explicitly excluded; no C++ implementation planned here. |
 
 ## 3. Dependency-aware migration order
@@ -181,11 +181,12 @@ The audit used the source modules listed below, the local asset inventory, and t
 - [x] Sprint and stamina (finite mode enabled in C++ for visible testing; Python config currently enables unlimited stamina).
 - [ ] Jump and gravity.
 - [x] Arrival-specific junction choice and branch commitment for detection (registry certification and SHIFT planning remain pending).
-- [x] MISSTEP confirmation/grace and dead-end latch without chase escalation or SHIFT execution (interactive verification pending).
-- [ ] Atomic SHIFT, cooldown, temporary passage and renderer/collider rollback.
+- [x] MISSTEP confirmation/grace, retreat re-arming, cooldown and dead-end latch; chase escalation remains inactive (interactive verification pending).
+- [x] Atomic persistent SHIFT pair, local safety validation, 15-second MISSTEP cooldown, route refresh and binary end snapshot (interactive verification pending).
+- [ ] Enemy-aware SHIFT occupancy and navigation; temporary-passage helpers are inactive in Python's persistent pair path.
 - [ ] Enemy state machine, perception, navigation and catch.
 - [ ] Difficulty wiring and debug/log parity.
-- [ ] Win/lose UI, cleanup, logging and matrix export.
+- [ ] Complete win/lose UI and cleanup, persistent logging and remaining debug parity; current escape message and matrix snapshots are implemented.
 - [ ] Approved model/texture/audio integration.
 - [ ] Full seeded behavior and live gameplay parity.
 - [ ] LLM (deferred), multiplayer (deferred), Story Mode (deferred).
@@ -234,3 +235,26 @@ separate decision registry's branch-depth and SHIFT-plan filters are not used
 by that runtime method. The C++ port follows the runtime method. Python's
 1.5-second close-chase grace and graph-distance limit five are recorded but
 inactive until enemy AI exists. No SHIFT scheduling occurs in this milestone.
+
+The subsequent SHIFT milestone is documented in `docs/SHIFT_PORT_RULES.md`.
+It retains the ordered local pair search, validates a copied matrix, checks
+the player's physical footprint, and publishes both cells together. The
+existing raylib renderer and collision code query the live matrix each frame.
+On success the route tracker and MISSTEP valid-route reference rebuild; the
+15-second detector cooldown remains active. Confirmed decision keys persist until
+the topology revision changes or the run restarts; `ShiftSystem` separately
+retains attempted branch keys for the run. The gameplay default is ORIGINAL.
+QUALITY is an opt-in experimental strategy used by the A/B harness only.
+
+## Known issues before Enemy AI
+
+- An observed MISSTEP confirmed at wrong-route depth 1 after the player had
+  previously reached depth 4, with `dead_end` as the reason. Dead ends may
+  intentionally start grace below the normal depth-4 threshold, and existing
+  tests cover that rule. The exact movement and timing trace for this report
+  has not been reproduced; a carried pending/dead-end grace state remains a
+  possible alternative explanation. Capture the seed, cell trace, junction,
+  branch, grace transition and topology revision before changing detection.
+- Automated generated-cell traces cover retreat, loops, cooldown expiry and
+  repeated SHIFTs, but the current visuals and controls still need manual
+  first-person gameplay verification.

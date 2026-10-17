@@ -484,6 +484,28 @@ void Maze::setWalkable(int x, int y) {
     grid_[indexOf(x, y)] = 1;
 }
 
+std::optional<Maze> Maze::shiftedCopy(MazePosition closed,
+                                      MazePosition opened,
+                                      MazePosition player) const {
+    const auto interior = [this](MazePosition cell) {
+        return cell.x > 0 && cell.y > 0 &&
+               cell.x < width_ - 1 && cell.y < height_ - 1;
+    };
+    if (closed == opened || !interior(closed) || !interior(opened) ||
+        closed == start_ || closed == exit_ || closed == player ||
+        opened == start_ || opened == exit_ ||
+        !isWalkable(player.x, player.y) ||
+        !isWalkable(closed.x, closed.y) ||
+        isWalkable(opened.x, opened.y)) return std::nullopt;
+
+    Maze candidate = *this;
+    candidate.grid_[candidate.indexOf(closed.x, closed.y)] = 0;
+    candidate.grid_[candidate.indexOf(opened.x, opened.y)] = 1;
+    if (!candidate.validate().ok() ||
+        !candidate.isWalkable(player.x, player.y)) return std::nullopt;
+    return candidate;
+}
+
 MazeValidation Maze::validate() const {
     MazeValidation result;
     result.boundariesClosed = true;

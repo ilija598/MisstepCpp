@@ -5,6 +5,9 @@
 #include <array>
 #include <cmath>
 #include <deque>
+#include <iomanip>
+#include <iostream>
+#include <sstream>
 #include <utility>
 
 namespace {
@@ -27,12 +30,55 @@ void MisstepDetector::reset(const Maze& maze, MazePosition initialCell) {
     resolvedJunction_.reset();
     pending_.reset();
     consumed_.clear();
+    currentConsumed_.reset();
     wrongRouteDepth_ = 0;
     excursionConfirmed_ = false;
     confirmationCount_ = 0;
     cooldownRemaining_ = 0.0;
+    topologyRevision_ = 0;
 
-    validRoute_ = FindShortestPath(maze, initialCell, maze.exit());
+    rebuildValidRoute();
+}
+
+void MisstepDetector::recalculatePath(const Maze& maze,
+                                      MazePosition currentCell,
+                                      std::size_t topologyRevision) {
+    maze_ = &maze;
+    currentCell_ = currentCell;
+    activeDecision_.reset();
+    pending_.reset();
+    currentConsumed_.reset();
+    resolvedJunction_.reset();
+    excursionConfirmed_ = false;
+    wrongRouteDepth_ = 0;
+    // Only a changed topology invalidates old junction/branch keys.
+    if (topologyRevision != topologyRevision_) consumed_.clear();
+    topologyRevision_ = topologyRevision;
+    rebuildValidRoute();
+}
+
+void MisstepDetector::logTransition(
+    const char* name, std::optional<MazePosition> junction,
+    std::optional<MazePosition> branch, double graceElapsed) const {
+    std::ostringstream line;
+    line << '[' << name << "] player=(" << currentCell_.x << ','
+         << currentCell_.y << ") junction=";
+    if (junction) line << '(' << junction->x << ',' << junction->y << ')';
+    else line << "--";
+    line << " branch=";
+    if (branch) line << '(' << branch->x << ',' << branch->y << ')';
+    else line << "--";
+    line << " depth=" << wrongRouteDepth_ << std::fixed
+         << std::setprecision(3) << " cooldown=" << cooldownRemaining_
+         << "s grace=" << (graceElapsed >= 0.0 ? graceElapsed
+                                                : confirmationElapsed())
+         << "s revision=" << topologyRevision_;
+    std::cout << line.str() << '\n';
+}
+
+void MisstepDetector::rebuildValidRoute() {
+    const Maze& maze = *maze_;
+    validRoute_ = FindShortestPath(maze, currentCell_, maze.exit());
     routeDistances_.assign(static_cast<std::size_t>(maze.width()) *
                            maze.height(), -1);
     std::deque<MazePosition> queue;
@@ -72,6 +118,35 @@ bool MisstepDetector::isOnValidRoute() const {
     return distanceFromValidRoute(currentCell_) == 0;
 }
 
+std::optional<MazePosition> MisstepDetector::activeJunction() const {
+    if (pending_) return pending_->decision.junction;
+    if (activeDecision_) return activeDecision_->junction;
+    if (currentConsumed_) return currentConsumed_->junction;
+    return std::nullopt;
+}
+
+std::optional<MazePosition> MisstepDetector::activeBranch() const {
+    if (pending_) return pending_->wrongBranch;
+    if (currentConsumed_) return currentConsumed_->wrongBranch;
+    return std::nullopt;
+}
+
+const char* MisstepDetector::stateName() const {
+    if (cooldownActive()) return "COOLDOWN";
+    if (confirmationActive()) return "PENDING";
+    if (currentConsumed_) return "CONSUMED";
+    return isOnValidRoute() ? "ON_ROUTE" : "OFF_ROUTE";
+}
+
+const char* MisstepDetector::suppressionReason() const {
+    if (cooldownActive()) return "cooldown";
+    if (excursionConfirmed_) return "confirmed excursion";
+    if (currentConsumed_) return "consumed branch";
+    if (pending_ && !pending_->graceActive) return "below depth threshold";
+    if (!pending_ && !isOnValidRoute()) return "no active branch decision";
+    return "none";
+}
+
 bool MisstepDetector::isDeadEnd(MazePosition cell) const {
     return maze_ && cell != maze_->start() && cell != maze_->exit() &&
            maze_->isWalkable(cell.x, cell.y) &&
@@ -102,6 +177,21 @@ void MisstepDetector::updateLocalLockout(MazePosition cell) {
     if (distance > 1) resolvedJunction_.reset();
 }
 
+void MisstepDetector::cancelPendingAtRoute(MazePosition cell) {
+    const Decision decision = pending_->decision;
+    logTransition("MISSTEP_PENDING_CANCELLED", decision.junction,
+                  pending_->wrongBranch);
+    pending_.reset();
+    currentConsumed_.reset();
+    resolvedJunction_.reset();
+    activeDecision_.reset();
+    // A retreat to the original junction can be followed by any outgoing
+    // branch, including the same unconfirmed branch.
+    if (cell == decision.junction) activeDecision_ = decision;
+    else if (previousCell_ && cell != *previousCell_)
+        beginJunction(cell, *previousCell_);
+}
+
 void MisstepDetector::beginJunction(MazePosition cell,
                                    MazePosition arrival) {
     if (resolvedJunction_ == cell) return;
@@ -127,18 +217,23 @@ bool MisstepDetector::wasConsumed(MazePosition junction,
         });
 }
 
-void MisstepDetector::resolveActive(MazePosition chosen) {
+void MisstepDetector::resolveActive(MazePosition chosen, bool armGrace) {
     if (!activeDecision_) return;
     Decision decision = std::move(*activeDecision_);
     activeDecision_.reset();
     if (std::find(decision.choices.begin(), decision.choices.end(), chosen) ==
         decision.choices.end()) return;
     resolvedJunction_ = decision.junction;
-    if (chosen == decision.correct ||
-        wasConsumed(decision.junction, chosen)) return;
+    if (chosen == decision.correct) return;
+    if (wasConsumed(decision.junction, chosen)) {
+        currentConsumed_ = Consumed{decision.junction, chosen};
+        logTransition("MISSTEP_DECISION_CONSUMED", decision.junction, chosen);
+        return;
+    }
+    currentConsumed_.reset();
     pending_ = Pending{std::move(decision), chosen};
     wrongRouteDepth_ = distanceFromValidRoute(chosen);
-    updatePending(chosen, 0.0);
+    if (armGrace) updatePending(chosen, 0.0);
 }
 
 std::optional<MisstepConfirmed> MisstepDetector::updatePending(
@@ -148,7 +243,7 @@ std::optional<MisstepConfirmed> MisstepDetector::updatePending(
     const int depth = distanceFromValidRoute(cell);
     wrongRouteDepth_ = depth;
     if (depth == 0) {
-        pending_.reset();
+        cancelPendingAtRoute(cell);
         return std::nullopt;
     }
 
@@ -164,12 +259,17 @@ std::optional<MisstepConfirmed> MisstepDetector::updatePending(
             pending.reason = MisstepReason::DeadEnd;
             pending.confirmTime = config_.deadEndConfirmTime;
             pending.elapsed = 0.0;
+            logTransition("MISSTEP_PENDING", pending.decision.junction,
+                          pending.wrongBranch);
         }
         return std::nullopt;
     }
 
     const bool deadEndGrace = pending.reason == MisstepReason::DeadEnd;
     if (depth < config_.shiftDistance && !deadEndGrace) {
+        if (pending.graceActive)
+            logTransition("MISSTEP_PENDING_CANCELLED",
+                          pending.decision.junction, pending.wrongBranch);
         pending.elapsed = 0.0;
         pending.graceActive = false;
         pending.reason.reset();
@@ -181,6 +281,8 @@ std::optional<MisstepConfirmed> MisstepDetector::updatePending(
         pending.reason = MisstepReason::Normal;
         pending.confirmTime = config_.confirmTime;
         pending.elapsed = 0.0;
+        logTransition("MISSTEP_PENDING", pending.decision.junction,
+                      pending.wrongBranch);
         return std::nullopt;
     }
 
@@ -192,31 +294,56 @@ std::optional<MisstepConfirmed> MisstepDetector::updatePending(
     pending_.reset();
     if (wasConsumed(event.junction, event.wrongBranch)) return std::nullopt;
     consumed_.push_back({event.junction, event.wrongBranch});
+    currentConsumed_ = Consumed{event.junction, event.wrongBranch};
     excursionConfirmed_ = true;
     ++confirmationCount_;
     cooldownRemaining_ = MISSTEP_COOLDOWN;
+    logTransition("MISSTEP_CONFIRMED", event.junction, event.wrongBranch,
+                  event.elapsed);
+    logTransition("MISSTEP_COOLDOWN_STARTED", event.junction,
+                  event.wrongBranch, event.elapsed);
     return event;
 }
 
 std::optional<MisstepConfirmed> MisstepDetector::update(
     MazePosition cell, double delta) {
     if (!maze_ || !maze_->isWalkable(cell.x, cell.y)) return std::nullopt;
+    wrongRouteDepth_ = distanceFromValidRoute(cell);
+    if (wrongRouteDepth_ == 0) currentConsumed_.reset();
     if (cooldownActive()) {
+        const double remainingBefore = cooldownRemaining_;
         cooldownRemaining_ = std::max(0.0,
             cooldownRemaining_ - std::max(0.0, delta));
         if (cooldownRemaining_ < 1e-9) cooldownRemaining_ = 0.0;
-        // Continue cell/route diagnostics, but do not arm a decision or grace
-        // while cooldown is active. The confirmed excursion remains latched
-        // until the player returns to the valid route.
+        // Keep the incident's junction and branch while suppressing grace.
+        // Otherwise expiry while stationary has no decision to reevaluate.
         if (cell != currentCell_) {
             const MazePosition oldCell = currentCell_;
             previousCell_ = oldCell;
             currentCell_ = cell;
             updateLocalLockout(cell);
             wrongRouteDepth_ = distanceFromValidRoute(cell);
-            if (wrongRouteDepth_ == 0) excursionConfirmed_ = false;
-            if (!cooldownActive() && !excursionConfirmed_)
-                beginJunction(cell, oldCell);
+            if (wrongRouteDepth_ == 0) {
+                excursionConfirmed_ = false;
+                if (pending_) cancelPendingAtRoute(cell);
+            }
+            if (!excursionConfirmed_ && !pending_) {
+                const bool hadActiveDecision = activeDecision_.has_value();
+                resolveActive(cell, false);
+                if (!hadActiveDecision && !pending_) beginJunction(cell, oldCell);
+            }
+        }
+        if (cooldownActive()) return std::nullopt;
+        logTransition("MISSTEP_COOLDOWN_EXPIRED",
+                      pending_ ? std::optional(pending_->decision.junction)
+                               : std::nullopt,
+                      pending_ ? std::optional(pending_->wrongBranch)
+                               : std::nullopt);
+        if (!excursionConfirmed_ && pending_) {
+            // Only time after expiry can contribute to the new grace period.
+            updatePending(cell, 0.0);
+            return updatePending(cell,
+                std::max(0.0, delta - remainingBefore));
         }
         return std::nullopt;
     }

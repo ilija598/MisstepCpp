@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -70,6 +71,10 @@ public:
     const std::vector<int>& grid() const { return grid_; }
     MazeValidation validate() const;
     std::string toBinaryMatrix() const;
+    // Builds and validates a separate complete topology; the caller commits
+    // the returned maze only after physical clearance also succeeds.
+    std::optional<Maze> shiftedCopy(MazePosition closed, MazePosition opened,
+                                    MazePosition player) const;
 
 private:
     int width_;

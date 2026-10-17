@@ -4,6 +4,7 @@
 #include "route_tracker.hpp"
 #include "stamina_state.hpp"
 #include "misstep_detector.hpp"
+#include "shift_system.hpp"
 #include "raylib.h"
 
 #include <algorithm>
@@ -22,6 +23,10 @@
 #include <utility>
 
 bool RunMisstepTests();
+bool RunShiftTests();
+bool RunShiftTopologyAudit();
+bool RunShiftStressTest();
+bool RunShiftQualityAB();
 
 namespace {
 
@@ -293,6 +298,10 @@ std::filesystem::path MatrixPath(const char* filename) {
 void SaveStartMatrices(const Maze& maze) {
     SaveMatrix(maze.toBinaryMatrix(), MatrixPath("start_matrix.txt"));
     SaveMatrix(AnnotatedMatrix(maze), MatrixPath("start_matrix_visual.txt"));
+}
+
+void SaveEndMatrix(const Maze& maze) {
+    SaveMatrix(maze.toBinaryMatrix(), MatrixPath("end_matrix.txt"));
 }
 
 bool RunMatrixTests() {
@@ -919,7 +928,8 @@ void RunRepresentativeSamples() {
     }
 }
 
-void DrawMaze(const Maze& maze, const WorldScalePreset& scale) {
+void DrawMaze(const Maze& maze, const WorldScalePreset& scale,
+              const ShiftSystem& shift) {
     const float floorWidth = maze.width() * scale.cellSize;
     const float floorDepth = maze.height() * scale.cellSize;
     DrawPlane({0.0f, kFloorY, 0.0f}, {floorWidth, floorDepth},
@@ -934,8 +944,11 @@ void DrawMaze(const Maze& maze, const WorldScalePreset& scale) {
             const Vector3 center = CellWorldPosition(
                 maze, x, y, scale, scale.wallHeight * 0.5f);
             const Vector3 size{scale.cellSize, scale.wallHeight, scale.cellSize};
-            DrawCubeV(center, size, {base, static_cast<unsigned char>(base + 4),
-                                     static_cast<unsigned char>(base + 9), 255});
+            const Color wallColor = shift.isShiftWall({x, y})
+                ? Color{110, 46, 50, 255}
+                : Color{base, static_cast<unsigned char>(base + 4),
+                        static_cast<unsigned char>(base + 9), 255};
+            DrawCubeV(center, size, wallColor);
             DrawCubeWiresV(center, size, {37, 40, 43, 255});
         }
     }
@@ -991,10 +1004,7 @@ void DrawMisstepHud(const MisstepDetector& detector, bool visible) {
              left + 10, 68, 16, LIGHTGRAY);
     DrawRectangle(left, 89, 460, 156, Fade(BLACK, 0.65f));
     const MazePosition cell = detector.currentCell();
-    const char* state = detector.excursionConfirmed() ? "CONFIRMED"
-        : detector.hasPending() ? "PENDING"
-        : detector.isOnValidRoute() ? "ON_ROUTE" : "OFF_ROUTE";
-    DrawText(TextFormat("MISSTEP: %s", state),
+    DrawText(TextFormat("MISSTEP: %s", detector.stateName()),
              left + 10, 97, 16, RAYWHITE);
     DrawText(TextFormat("Wrong-route depth: %d", detector.wrongRouteDepth()),
              left + 10, 121, 16, RAYWHITE);
@@ -1005,7 +1015,9 @@ void DrawMisstepHud(const MisstepDetector& detector, bool visible) {
                             detector.pendingReason()),
                  left + 10, 145, 16, GOLD);
     } else {
-        DrawText(detector.hasPending()
+        DrawText(detector.cooldownIncidentTracked()
+                     ? "Grace remaining: 0.0 s (cooldown)"
+                     : detector.hasPending()
                      ? "Grace remaining: 0.0 s (threshold not reached)"
                      : "Grace remaining: 0.0 s",
                  left + 10, 145, 16, GOLD);
@@ -1017,6 +1029,21 @@ void DrawMisstepHud(const MisstepDetector& detector, bool visible) {
         DrawText(TextFormat("Cell: (%d,%d)   Dead end: %s", cell.x, cell.y,
                             detector.isDeadEnd(cell) ? "YES" : "NO"),
                  left + 10, 193, 16, LIGHTGRAY);
+        DrawRectangle(left, 560, 460, 98, Fade(BLACK, 0.65f));
+        const auto junction = detector.activeJunction();
+        const auto branch = detector.activeBranch();
+        DrawText(TextFormat("Reference revision: %d   Route distance: %d",
+                            static_cast<int>(detector.referenceRouteRevision()),
+                            detector.distanceFromValidRoute(cell)),
+                 left + 10, 568, 16, LIGHTGRAY);
+        DrawText(TextFormat("Junction: (%d,%d)   Branch: (%d,%d)",
+                            junction ? junction->x : -1,
+                            junction ? junction->y : -1,
+                            branch ? branch->x : -1,
+                            branch ? branch->y : -1),
+                 left + 10, 592, 16, LIGHTGRAY);
+        DrawText(TextFormat("Suppressed: %s", detector.suppressionReason()),
+                 left + 10, 616, 16, LIGHTGRAY);
     }
 }
 
@@ -1037,10 +1064,118 @@ void DrawCooldownHud(const MisstepDetector& detector) {
                   static_cast<int>(438 * std::clamp(progress, 0.0, 1.0)),
                   16, detector.cooldownActive() ? GOLD : LIME);
     DrawRectangleLines(left + 10, 315, 438, 16, GRAY);
-    DrawText("SHIFT: NOT IMPLEMENTED", left + 10, 345, 16, LIGHTGRAY);
+    DrawText("SHIFT topology: ACTIVE", left + 10, 345, 16, LIGHTGRAY);
+}
+
+void DrawShiftHud(const ShiftSystem& shift) {
+    const int left = GetScreenWidth() - 475;
+    DrawRectangle(left, 394, 460, 156, Fade(BLACK, 0.65f));
+    DrawText(TextFormat("SHIFT success: %d   failed: %d   revision: %d",
+                        static_cast<int>(shift.successCount()),
+                        static_cast<int>(shift.failureCount()),
+                        static_cast<int>(shift.topologyRevision())),
+             left + 10, 402, 16, RAYWHITE);
+    const auto opened = shift.lastOpenedCell();
+    const auto closed = shift.lastClosedCell();
+    if (opened)
+        DrawText(TextFormat("Last opened: (%d,%d)", opened->x, opened->y),
+                 left + 10, 426, 16, LIGHTGRAY);
+    else
+        DrawText("Last opened: --", left + 10, 426, 16, LIGHTGRAY);
+    if (closed)
+        DrawText(TextFormat("Last closed: (%d,%d)", closed->x, closed->y),
+                 left + 10, 450, 16, LIGHTGRAY);
+    else
+        DrawText("Last closed: --", left + 10, 450, 16, LIGHTGRAY);
+    DrawText(TextFormat("Last failure: %s",
+                        shift.lastFailureReason().empty()
+                            ? "--" : shift.lastFailureReason().c_str()),
+             left + 10, 474, 16, GOLD);
 }
 
 } // namespace
+
+bool ReportShiftOutcome(const Maze& maze, const ShiftOutcome& result,
+                        const MazeValidation& beforeValidation,
+                        MazePosition player,
+                        const std::filesystem::path& endMatrixPath,
+                        std::ostream& output) {
+    if (!result.success) {
+        output << "SHIFT_FAILED seed=" << maze.seed() << " player=("
+               << player.x << ',' << player.y << ") reason=" << result.reason
+               << " revision=" << result.topologyRevision << '\n';
+        return true;
+    }
+
+    const MazeValidation validation = maze.validate();
+    const MazeMetrics& before = beforeValidation.metrics;
+    const MazeMetrics& after = validation.metrics;
+    const bool saved = SaveMatrix(maze.toBinaryMatrix(), endMatrixPath);
+    output << "========== SHIFT #" << result.topologyRevision
+           << " ==========\n"
+           << "Seed: " << maze.seed() << '\n'
+           << "Player: (" << player.x << ',' << player.y << ")\n"
+           << "Closed: (" << result.closedCell.x << ','
+           << result.closedCell.y << ") [1 -> 0]\n"
+           << "Opened: (" << result.openedCell.x << ','
+           << result.openedCell.y << ") [0 -> 1]\n"
+           << "Revision: " << result.topologyRevision << '\n'
+           << "Validation: " << (validation.ok() ? "OK" : "FAIL")
+           << "\nTopology before -> after: walkable " << before.walkableCells
+           << " -> " << after.walkableCells
+           << ", dead ends " << before.deadEnds << " -> " << after.deadEnds
+           << ", junctions " << before.junctions << " -> " << after.junctions
+           << ", cycles " << before.independentCycles << " -> "
+           << after.independentCycles
+           << ", start-exit BFS " << before.shortestPathLength << " -> "
+           << after.shortestPathLength
+           << ", open 2x2 " << before.openTwoByTwoBlocks << " -> "
+           << after.openTwoByTwoBlocks
+           << "\n\nCURRENT MAZE:\n"
+           << AnnotatedMatrix(maze)
+           << "\n========== SHIFT_SUCCESS ==========\n" << std::flush;
+    return saved;
+}
+
+bool VerifyShiftCollision(const Maze& before, const Maze& after,
+                          MazePosition closed, MazePosition opened) {
+    const WorldScalePreset& scale = kWorldScales[1];
+    const Vector3 closedWorld = CellWorldPosition(before, closed.x, closed.y,
+                                                   scale, 0.0f);
+    const Vector3 openedWorld = CellWorldPosition(before, opened.x, opened.y,
+                                                   scale, 0.0f);
+    return !CollidesAt(before, closedWorld.x, closedWorld.z, scale) &&
+           CollidesAt(after, closedWorld.x, closedWorld.z, scale) &&
+           CollidesAt(before, openedWorld.x, openedWorld.z, scale) &&
+           !CollidesAt(after, openedWorld.x, openedWorld.z, scale);
+}
+
+bool VerifyShiftMatrixSnapshots(const Maze& before, const Maze& after) {
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("misstep_shift_test_" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto startPath = directory / "start_matrix.txt";
+    const auto visualPath = directory / "start_matrix_visual.txt";
+    const auto endPath = directory / "end_matrix.txt";
+    const bool saved =
+        SaveMatrix(before.toBinaryMatrix(), startPath) &&
+        SaveMatrix(AnnotatedMatrix(before), visualPath) &&
+        SaveMatrix(after.toBinaryMatrix(), endPath);
+    const auto read = [](const std::filesystem::path& path) {
+        std::ifstream file(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(file),
+                           std::istreambuf_iterator<char>());
+    };
+    const bool matches = saved && read(startPath) == before.toBinaryMatrix() &&
+        read(visualPath) == AnnotatedMatrix(before) &&
+        read(endPath) == after.toBinaryMatrix() &&
+        read(startPath) != read(endPath);
+    std::filesystem::remove(startPath);
+    std::filesystem::remove(visualPath);
+    std::filesystem::remove(endPath);
+    std::filesystem::remove(directory);
+    return matches;
+}
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "--build-id") {
@@ -1058,6 +1193,18 @@ int main(int argc, char** argv) {
     }
     if (argc > 1 && std::string(argv[1]) == "--misstep-test") {
         return RunMisstepTests() ? 0 : 1;
+    }
+    if (argc > 1 && std::string(argv[1]) == "--shift-test") {
+        return RunShiftTests() ? 0 : 1;
+    }
+    if (argc > 1 && std::string(argv[1]) == "--shift-audit") {
+        return RunShiftTopologyAudit() ? 0 : 1;
+    }
+    if (argc > 1 && std::string(argv[1]) == "--shift-stress-test") {
+        return RunShiftStressTest() ? 0 : 1;
+    }
+    if (argc > 1 && std::string(argv[1]) == "--shift-quality-ab") {
+        return RunShiftQualityAB() ? 0 : 1;
     }
     if (argc > 1 && std::string(argv[1]) == "--matrix-test") {
         return RunMatrixTests() ? 0 : 1;
@@ -1101,6 +1248,7 @@ int main(int argc, char** argv) {
         }
         PrintMaze(maze);
         SaveStartMatrices(maze);
+        SaveEndMatrix(maze);
         PrintMetrics(maze, validation);
 
         SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
@@ -1119,6 +1267,7 @@ int main(int argc, char** argv) {
         route.update(maze, maze.start());
         MisstepDetector misstep;
         misstep.reset(maze, maze.start());
+        ShiftSystem shift(maze);
         bool mouseCaptured = true;
         bool showStats = true;
         bool showRouteGuide = true;
@@ -1152,12 +1301,14 @@ int main(int argc, char** argv) {
                     route.reset();
                     route.update(maze, maze.start());
                     misstep.reset(maze, maze.start());
+                    shift.reset();
                     if (!mouseCaptured) {
                         DisableCursor();
                         mouseCaptured = true;
                     }
                     PrintMaze(maze);
                     SaveStartMatrices(maze);
+                    SaveEndMatrix(maze);
                     PrintMetrics(maze, validation);
                 }
             }
@@ -1223,7 +1374,7 @@ int main(int argc, char** argv) {
                     route.update(maze, current);
                     if (const auto event = misstep.update(
                             current, std::max(0.0, static_cast<double>(frameDelta)))) {
-                        std::cout << "[MISSTEP_CONFIRMED] player_cell=("
+                        std::cout << "[SHIFT_REQUEST] player_cell=("
                                   << event->playerCell.x << ',' << event->playerCell.y
                                   << ") depth=" << event->wrongRouteDepth
                                   << " reason=" << (event->reason == MisstepReason::DeadEnd
@@ -1233,6 +1384,22 @@ int main(int argc, char** argv) {
                                   << event->junction.y << ") branch=("
                                   << event->wrongBranch.x << ','
                                   << event->wrongBranch.y << ")\n";
+                        const ShiftContext context{
+                            current, misstep.previousCell(), std::nullopt,
+                            playerPosition.x, playerPosition.z,
+                            kWorldScales[scaleIndex].cellSize,
+                            PlayerRadius(kWorldScales[scaleIndex])};
+                        const MazeValidation beforeShift = maze.validate();
+                        const ShiftOutcome result = shift.attempt(*event, context);
+                        if (result.success) {
+                            route.reset();
+                            route.update(maze, current);
+                            misstep.recalculatePath(maze, current,
+                                                    shift.topologyRevision());
+                            validation = maze.validate();
+                        }
+                        ReportShiftOutcome(maze, result, beforeShift, current,
+                                           MatrixPath("end_matrix.txt"), std::cout);
                     }
                 }
                 const MazePosition exit = maze.exit();
@@ -1269,7 +1436,7 @@ int main(int argc, char** argv) {
             BeginDrawing();
             ClearBackground({18, 20, 23, 255});
             BeginMode3D(camera);
-            DrawMaze(maze, kWorldScales[scaleIndex]);
+            DrawMaze(maze, kWorldScales[scaleIndex], shift);
             DrawExitMarker(maze, kWorldScales[scaleIndex], lifecycle.isCompleted());
             if (showRouteGuide) DrawRouteGuide(maze, route, kWorldScales[scaleIndex]);
             EndMode3D();
@@ -1328,6 +1495,7 @@ int main(int argc, char** argv) {
             DrawStaminaHud(stamina, kWorldScales[scaleIndex].cellSize);
             DrawMisstepHud(misstep, showMisstepDebug);
             DrawCooldownHud(misstep);
+            DrawShiftHud(shift);
             if (!mouseCaptured) {
                 DrawText("Mouse released - click to capture", 26,
                          showStats ? 229 : 153, 18, GOLD);

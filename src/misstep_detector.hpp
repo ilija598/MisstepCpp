@@ -33,9 +33,12 @@ class MisstepDetector {
 public:
     explicit MisstepDetector(MisstepConfig config = {});
     void reset(const Maze& maze, MazePosition initialCell);
+    void recalculatePath(const Maze& maze, MazePosition currentCell,
+                         std::size_t topologyRevision = 0);
     std::optional<MisstepConfirmed> update(MazePosition cell, double delta);
 
     MazePosition currentCell() const { return currentCell_; }
+    std::optional<MazePosition> previousCell() const { return previousCell_; }
     const std::vector<MazePosition>& validRoute() const { return validRoute_; }
     bool isOnValidRoute() const;
     int wrongRouteDepth() const { return wrongRouteDepth_; }
@@ -51,6 +54,12 @@ public:
     bool cooldownActive() const { return cooldownRemaining_ > 0.0; }
     double cooldownRemaining() const { return cooldownRemaining_; }
     double cooldownDuration() const { return MISSTEP_COOLDOWN; }
+    bool cooldownIncidentTracked() const { return cooldownActive() && pending_.has_value(); }
+    std::size_t referenceRouteRevision() const { return topologyRevision_; }
+    std::optional<MazePosition> activeJunction() const;
+    std::optional<MazePosition> activeBranch() const;
+    const char* stateName() const;
+    const char* suppressionReason() const;
 
 private:
     struct Decision {
@@ -80,18 +89,26 @@ private:
     std::optional<MazePosition> resolvedJunction_;
     std::optional<Pending> pending_;
     std::vector<Consumed> consumed_;
+    std::optional<Consumed> currentConsumed_;
     std::vector<MazePosition> validRoute_;
     std::vector<int> routeDistances_;
     int wrongRouteDepth_ = 0;
     bool excursionConfirmed_ = false;
     std::size_t confirmationCount_ = 0;
     double cooldownRemaining_ = 0.0;
+    std::size_t topologyRevision_ = 0;
 
     std::vector<MazePosition> walkableNeighbors(MazePosition cell) const;
     void beginJunction(MazePosition cell, MazePosition arrival);
-    void resolveActive(MazePosition chosen);
+    void resolveActive(MazePosition chosen, bool armGrace = true);
     std::optional<MisstepConfirmed> updatePending(MazePosition cell,
                                                    double delta);
     bool wasConsumed(MazePosition junction, MazePosition branch) const;
     void updateLocalLockout(MazePosition cell);
+    void cancelPendingAtRoute(MazePosition cell);
+    void rebuildValidRoute();
+    void logTransition(const char* name,
+                       std::optional<MazePosition> junction = std::nullopt,
+                       std::optional<MazePosition> branch = std::nullopt,
+                       double graceElapsed = -1.0) const;
 };
