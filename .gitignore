@@ -1,5 +1,37 @@
-/build/
+# Local builds and CMake state
+/build*/
+/cmake-build-*/
 /out/
+/CMakeFiles/
+/CMakeCache.txt
 CMakeUserPresets.json
-/build-vs2022-x64/
+
+# Generated binaries and symbols
+*.exe
+*.dll
+*.lib
+*.obj
+*.pdb
+*.ilk
+*.a
+*.o
+*.so
+*.dylib
+
+# Generated diagnostics and temporary files
 /debug/
+*.log
+*.tmp
+*.temp
+*.bak
+*~
+
+# Local secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+credentials.json
+secrets.json
