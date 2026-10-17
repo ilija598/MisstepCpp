@@ -206,10 +206,11 @@ v2 intentionally replaces the Python exhaustion rule: NORMAL above 50%,
 FATIGUED at or below 50% with 125% sprint drain, and EXHAUSTED at zero until
 recovery strictly exceeds 25%. Exhausted movement is 70% of walking speed;
 recovery is 5 points/s only while Shift is released. A fresh Shift press is
-required after recovery. Sprint speed is 8 times max(0.5, stamina fraction),
-giving speed 4 at or below 50%. With walk speed 5, FATIGUED sprinting is
-slower than walking. C++ uses finite stamina so the HUD and exhaustion can be
-tested; Python currently sets `UNLIMITED_STAMINA=True`. The horizontal
+required after recovery. Sprint speed is walk speed plus the walk-to-sprint
+speed difference times the stamina fraction clamped to 0.5–1.0, giving speed
+6.5 at or below 50% with walk speed 5 and maximum sprint speed 8. C++ uses
+finite stamina so the HUD and exhaustion can be tested; Python currently sets
+`UNLIMITED_STAMINA=True`. The horizontal
 collision routine and camera sensitivity are unchanged. The Debug build,
 `--stamina-test`, `--route-test`, and 600-maze `--validate` pass.
 

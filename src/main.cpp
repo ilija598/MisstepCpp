@@ -704,9 +704,9 @@ bool RunStaminaTests() {
         return std::abs(a - b) < 0.01;
     };
     for (const auto [percent, expectedSpeed] :
-         {std::pair{100.0, 8.0}, std::pair{75.0, 6.0},
-          std::pair{50.0, 4.0}, std::pair{40.0, 4.0},
-          std::pair{25.0, 4.0}, std::pair{0.0, 3.5}}) {
+         {std::pair{100.0, 8.0}, std::pair{75.0, 7.25},
+          std::pair{50.0, 6.5}, std::pair{40.0, 6.5},
+          std::pair{25.0, 6.5}, std::pair{0.0, 3.5}}) {
         StaminaState speed = NewStaminaState();
         speed.current = percent;
         speed.mode = percent == 0.0 ? StaminaMode::Exhausted :
@@ -726,7 +726,7 @@ bool RunStaminaTests() {
         !near(stamina.movementSpeed(kWalkSpeed, kSprintSpeed), 5.0)) return false;
     if (!stamina.update(1.0, true, true) || !near(stamina.current, 75.0))
         return false;
-    if (!near(stamina.movementSpeed(kWalkSpeed, kSprintSpeed), 6.0))
+    if (!near(stamina.movementSpeed(kWalkSpeed, kSprintSpeed), 7.25))
         return false;
     if (stamina.update(0.5, false, true) || !near(stamina.current, 75.0) ||
         stamina.update(0.49, false, false) || !near(stamina.current, 75.0) ||
@@ -738,18 +738,18 @@ bool RunStaminaTests() {
     StaminaState speedCheck = NewStaminaState();
     if (!speedCheck.update(0.4, true, true) ||
         !near(speedCheck.current, 90.0) ||
-        !near(speedCheck.movementSpeed(kWalkSpeed, kSprintSpeed), 7.2))
+        !near(speedCheck.movementSpeed(kWalkSpeed, kSprintSpeed), 7.7))
         return false;
     if (!speedCheck.update(1.1, true, true) ||
         !near(speedCheck.current, 62.5) ||
-        !near(speedCheck.movementSpeed(kWalkSpeed, kSprintSpeed), 5.0))
+        !near(speedCheck.movementSpeed(kWalkSpeed, kSprintSpeed), 6.875))
         return false;
     if (!stamina.update(2.0, true, true) || !near(stamina.current, 50.0) ||
         stamina.mode != StaminaMode::Fatigued ||
-        !near(stamina.movementSpeed(kWalkSpeed, kSprintSpeed), 4.0))
+        !near(stamina.movementSpeed(kWalkSpeed, kSprintSpeed), 6.5))
         return false;
     if (!stamina.update(1.0, true, true) || !near(stamina.current, 18.75) ||
-        !near(stamina.movementSpeed(kWalkSpeed, kSprintSpeed), 4.0))
+        !near(stamina.movementSpeed(kWalkSpeed, kSprintSpeed), 6.5))
         return false;
     if (stamina.update(0.6, true, true) || !near(stamina.current, 0.0) ||
         stamina.mode != StaminaMode::Exhausted ||
