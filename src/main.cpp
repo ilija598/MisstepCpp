@@ -18,6 +18,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -702,6 +703,23 @@ bool RunStaminaTests() {
     const auto near = [](double a, double b) {
         return std::abs(a - b) < 0.01;
     };
+    for (const auto [percent, expectedSpeed] :
+         {std::pair{100.0, 8.0}, std::pair{75.0, 6.0},
+          std::pair{50.0, 4.0}, std::pair{40.0, 4.0},
+          std::pair{25.0, 4.0}, std::pair{0.0, 3.5}}) {
+        StaminaState speed = NewStaminaState();
+        speed.current = percent;
+        speed.mode = percent == 0.0 ? StaminaMode::Exhausted :
+            percent <= 50.0 ? StaminaMode::Fatigued : StaminaMode::Normal;
+        speed.sprinting = percent > 0.0;
+        if (!near(speed.movementSpeed(kWalkSpeed, kSprintSpeed), expectedSpeed))
+            return false;
+        if (percent > 0.0 && percent <= 50.0) {
+            speed.sprinting = false;
+            if (!near(speed.movementSpeed(kWalkSpeed, kSprintSpeed), 5.0))
+                return false;
+        }
+    }
     StaminaState stamina = NewStaminaState();
     if (stamina.update(0.5, true, false) || !near(stamina.current, 100.0) ||
         stamina.mode != StaminaMode::Normal ||
@@ -728,10 +746,10 @@ bool RunStaminaTests() {
         return false;
     if (!stamina.update(2.0, true, true) || !near(stamina.current, 50.0) ||
         stamina.mode != StaminaMode::Fatigued ||
-        !near(stamina.movementSpeed(kWalkSpeed, kSprintSpeed), 5.0))
+        !near(stamina.movementSpeed(kWalkSpeed, kSprintSpeed), 4.0))
         return false;
     if (!stamina.update(1.0, true, true) || !near(stamina.current, 18.75) ||
-        !near(stamina.movementSpeed(kWalkSpeed, kSprintSpeed), 5.0))
+        !near(stamina.movementSpeed(kWalkSpeed, kSprintSpeed), 4.0))
         return false;
     if (stamina.update(0.6, true, true) || !near(stamina.current, 0.0) ||
         stamina.mode != StaminaMode::Exhausted ||

@@ -59,7 +59,7 @@ The HUD reports the active scale, CELL_SIZE, and WALL_HEIGHT. Switching scale pr
 
 ## Stamina
 
-The C++ player uses the approved stamina v2 rules: walking speed 5, sprint speed 8, maximum stamina 100%, and normal sprint drain 25 points/second. At or below 50%, the player is FATIGUED: sprint drain becomes 31.25 points/second (125%) and the raw sprint-speed target is `8 × stamina / 100`; effective sprint speed is `max(5, raw target)`, so it is never slower than walking. The same linear formula applies above 50%, reaching speed 8 at full stamina and the walking-speed floor at 62.5%. FATIGUED walking remains speed 5.
+The C++ player uses the approved stamina v2 rules: walking speed 5, maximum sprint speed 8, maximum stamina 100%, and normal sprint drain 25 points/second. At or below 50%, the player is FATIGUED and sprint drain becomes 31.25 points/second (125%). While sprinting, speed is `8 × max(0.5, stamina / 100)`: 8 at full stamina, 6 at 75%, and 4 at or below 50%. FATIGUED walking remains speed 5. With these configured speeds, FATIGUED sprinting is slower than walking.
 
 At zero, the player becomes EXHAUSTED, moves at speed 3.5, and cannot sprint. Holding Shift freezes recovery; releasing it restores 5 points/second. The player remains EXHAUSTED at exactly 25% and transitions to FATIGUED above 25%. Sprint requires a fresh Shift press after recovery. Outside exhaustion, regeneration remains 18 points/second after a 1-second delay without sprinting. The HUD shows the state, stamina percentage, and effective world speed. It resets on R/T restart and remains visible after escape. `--stamina-test` covers state transitions and frame-time scaling.
 

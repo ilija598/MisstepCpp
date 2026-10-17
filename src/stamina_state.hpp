@@ -107,7 +107,8 @@ struct StaminaState {
     double movementSpeed(double walkSpeed, double sprintSpeed) const {
         if (mode == StaminaMode::Exhausted) return walkSpeed * 0.7;
         if (!sprinting) return walkSpeed;
-        return std::max(walkSpeed, sprintSpeed * ratio());
+        const double multiplier = std::max(0.5, ratio());
+        return sprintSpeed * multiplier;
     }
 
     const char* modeName() const {
