@@ -15,6 +15,7 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(raylib)
 
-add_executable(misstep_smoke src/main.cpp src/maze.cpp src/route_tracker.cpp)
+add_executable(misstep_smoke src/main.cpp src/maze.cpp src/route_tracker.cpp
+    src/misstep_detector.cpp src/misstep_detector_tests.cpp)
 target_compile_features(misstep_smoke PRIVATE cxx_std_20)
 target_link_libraries(misstep_smoke PRIVATE raylib)

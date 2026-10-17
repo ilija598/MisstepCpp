@@ -49,9 +49,12 @@ Inspect a specific 31x25 seed without launching a window or overwriting the run 
 - F3: Medium scale (CELL_SIZE 3.0, WALL_HEIGHT 3.0); default
 - F4: Large scale (CELL_SIZE 4.0, WALL_HEIGHT 3.0)
 - F5: toggle the floor-level shortest-route debug guide (on by default)
+- F6: show or hide extra MISSTEP cell/dead-end details (on by default); state and timers remain visible
 - FPS appears in the upper-right corner
 
 The exit is shown as a bright green marker. Reaching within 1.4 world units in X/Z completes the run and freezes movement and the elapsed timer. Press R to start a new maze or T to replay the same seed after escaping. `--route-test` runs headless BFS, grid conversion, exit-distance, and lifecycle checks.
+
+MISSTEP detection is diagnostic only. A wrong branch committed at a junction is measured against the route fixed at run start. Depth four starts a five-second confirmation; an off-route dead end can start its own five-second confirmation sooner. Returning to the valid route cancels a pending event. Confirmed events print `[MISSTEP_CONFIRMED]` with cell, depth, reason and elapsed time. Each confirmation starts a separate 15-second MISSTEP cooldown; new grace timers and confirmations are blocked until it expires, and the same incident cannot confirm twice. The HUD shows the grace and cooldown separately. SHIFT is not implemented, and no walls change. `--misstep-test` checks generated-maze decision and timer scenarios.
 
 Exit placement first considers reachable interior cells in the bottom quarter of interior rows and the right half of interior columns, with BFS distance at least 26. For 31x25, this means `x >= 16` and `y >= 18`, excluding the border. Within the selected candidate group, the greatest BFS distance wins; ties use greater Manhattan distance, then squared Euclidean distance, then `(y,x)`. If the preferred group is empty, fallback order is: any interior cell meeting the 26-step minimum; then any reachable cell in the preferred region; then any reachable interior cell. Each fallback is labeled in the metrics. The exit selection never changes the binary grid. `--validate` reports exit-region failures and placement fallbacks separately from generator-quality fallbacks.
 

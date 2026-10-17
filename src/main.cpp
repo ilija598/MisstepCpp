@@ -3,6 +3,7 @@
 #include "exit_placement.hpp"
 #include "route_tracker.hpp"
 #include "stamina_state.hpp"
+#include "misstep_detector.hpp"
 #include "raylib.h"
 
 #include <algorithm>
@@ -19,6 +20,8 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+
+bool RunMisstepTests();
 
 namespace {
 
@@ -982,6 +985,61 @@ void DrawStaminaHud(const StaminaState& stamina, float cellSize) {
                   static_cast<int>(256 * stamina.ratio()), 18, fill);
 }
 
+void DrawMisstepHud(const MisstepDetector& detector, bool visible) {
+    const int left = GetScreenWidth() - 475;
+    DrawText(TextFormat("F6 MISSTEP details: %s", visible ? "ON" : "OFF"),
+             left + 10, 68, 16, LIGHTGRAY);
+    DrawRectangle(left, 89, 460, 156, Fade(BLACK, 0.65f));
+    const MazePosition cell = detector.currentCell();
+    const char* state = detector.excursionConfirmed() ? "CONFIRMED"
+        : detector.hasPending() ? "PENDING"
+        : detector.isOnValidRoute() ? "ON_ROUTE" : "OFF_ROUTE";
+    DrawText(TextFormat("MISSTEP: %s", state),
+             left + 10, 97, 16, RAYWHITE);
+    DrawText(TextFormat("Wrong-route depth: %d", detector.wrongRouteDepth()),
+             left + 10, 121, 16, RAYWHITE);
+    if (detector.confirmationActive()) {
+        DrawText(TextFormat("Grace remaining: %.1f s (%s)",
+                            std::max(0.0, detector.confirmationTime() -
+                                              detector.confirmationElapsed()),
+                            detector.pendingReason()),
+                 left + 10, 145, 16, GOLD);
+    } else {
+        DrawText(detector.hasPending()
+                     ? "Grace remaining: 0.0 s (threshold not reached)"
+                     : "Grace remaining: 0.0 s",
+                 left + 10, 145, 16, GOLD);
+    }
+    DrawText(TextFormat("Total MISSTEP confirmations: %d",
+                        static_cast<int>(detector.confirmationCount())),
+             left + 10, 169, 16, GOLD);
+    if (visible) {
+        DrawText(TextFormat("Cell: (%d,%d)   Dead end: %s", cell.x, cell.y,
+                            detector.isDeadEnd(cell) ? "YES" : "NO"),
+                 left + 10, 193, 16, LIGHTGRAY);
+    }
+}
+
+void DrawCooldownHud(const MisstepDetector& detector) {
+    const int left = GetScreenWidth() - 475;
+    DrawRectangle(left, 257, 460, 125, Fade(BLACK, 0.65f));
+    DrawText(TextFormat("MISSTEP cooldown: %s",
+                        detector.cooldownActive() ? "ACTIVE" : "READY"),
+             left + 10, 265, 16, detector.cooldownActive() ? GOLD : LIME);
+    DrawText(TextFormat("Remaining: %.1f / %.1f s",
+                        detector.cooldownRemaining(),
+                        detector.cooldownDuration()),
+             left + 10, 289, 16, RAYWHITE);
+    const double progress = 1.0 - detector.cooldownRemaining() /
+        detector.cooldownDuration();
+    DrawRectangle(left + 10, 315, 438, 16, DARKGRAY);
+    DrawRectangle(left + 10, 315,
+                  static_cast<int>(438 * std::clamp(progress, 0.0, 1.0)),
+                  16, detector.cooldownActive() ? GOLD : LIME);
+    DrawRectangleLines(left + 10, 315, 438, 16, GRAY);
+    DrawText("SHIFT: NOT IMPLEMENTED", left + 10, 345, 16, LIGHTGRAY);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -997,6 +1055,9 @@ int main(int argc, char** argv) {
     }
     if (argc > 1 && std::string(argv[1]) == "--stamina-test") {
         return RunStaminaTests() ? 0 : 1;
+    }
+    if (argc > 1 && std::string(argv[1]) == "--misstep-test") {
+        return RunMisstepTests() ? 0 : 1;
     }
     if (argc > 1 && std::string(argv[1]) == "--matrix-test") {
         return RunMatrixTests() ? 0 : 1;
@@ -1056,9 +1117,12 @@ int main(int argc, char** argv) {
         PlacePlayerAtStart(maze, playerPosition, yaw, pitch, kWorldScales[scaleIndex]);
         RouteTracker route;
         route.update(maze, maze.start());
+        MisstepDetector misstep;
+        misstep.reset(maze, maze.start());
         bool mouseCaptured = true;
         bool showStats = true;
         bool showRouteGuide = true;
+        bool showMisstepDebug = true;
         DisableCursor();
 
         while (!WindowShouldClose()) {
@@ -1069,6 +1133,7 @@ int main(int argc, char** argv) {
                 showStats = !showStats;
             }
             if (IsKeyPressed(KEY_F5)) showRouteGuide = !showRouteGuide;
+            if (IsKeyPressed(KEY_F6)) showMisstepDebug = !showMisstepDebug;
 
             if (IsKeyPressed(KEY_R) || IsKeyPressed(KEY_T)) {
                 const bool newSeed = IsKeyPressed(KEY_R);
@@ -1086,6 +1151,7 @@ int main(int argc, char** argv) {
                     stamina = NewStaminaState();
                     route.reset();
                     route.update(maze, maze.start());
+                    misstep.reset(maze, maze.start());
                     if (!mouseCaptured) {
                         DisableCursor();
                         mouseCaptured = true;
@@ -1155,6 +1221,19 @@ int main(int argc, char** argv) {
                     kWorldScales[scaleIndex].cellSize);
                 if (maze.isWalkable(current.x, current.y)) {
                     route.update(maze, current);
+                    if (const auto event = misstep.update(
+                            current, std::max(0.0, static_cast<double>(frameDelta)))) {
+                        std::cout << "[MISSTEP_CONFIRMED] player_cell=("
+                                  << event->playerCell.x << ',' << event->playerCell.y
+                                  << ") depth=" << event->wrongRouteDepth
+                                  << " reason=" << (event->reason == MisstepReason::DeadEnd
+                                      ? "dead_end" : "normal")
+                                  << " elapsed=" << event->elapsed << "s"
+                                  << " junction=(" << event->junction.x << ','
+                                  << event->junction.y << ") branch=("
+                                  << event->wrongBranch.x << ','
+                                  << event->wrongBranch.y << ")\n";
+                    }
                 }
                 const MazePosition exit = maze.exit();
                 const Vector3 exitPosition = CellWorldPosition(
@@ -1247,6 +1326,8 @@ int main(int argc, char** argv) {
             DrawText(TextFormat("Build: %s", kBuildId),
                      GetScreenWidth() - 260, 38, 16, LIGHTGRAY);
             DrawStaminaHud(stamina, kWorldScales[scaleIndex].cellSize);
+            DrawMisstepHud(misstep, showMisstepDebug);
+            DrawCooldownHud(misstep);
             if (!mouseCaptured) {
                 DrawText("Mouse released - click to capture", 26,
                          showStats ? 229 : 153, 18, GOLD);

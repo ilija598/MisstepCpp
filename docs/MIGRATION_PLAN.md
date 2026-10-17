@@ -46,7 +46,7 @@ The audit used the source modules listed below, the local asset inventory, and t
 | Start | Implemented, basic check | Spawn uses maze start and faces an adjacent walkable cell. |
 | Exit/route | Implemented, automated tests pass; gameplay check needed | `src/route_tracker.hpp/.cpp` provides BFS shortest paths, centered world-to-cell mapping, cell-change route refresh and the Python XZ threshold. `src/main.cpp` draws a raylib primitive marker, completes the run and optionally draws the route. There is no SHIFT yet, so route refresh currently occurs on cell changes and run reset. |
 | Lifecycle/restart | Implemented, automated tests pass; gameplay check needed | `src/game_lifecycle.hpp` models Playing/Completed/RestartPending/Closing and freezes/resets elapsed time. R starts a new seed and T replays the current seed, including from Completed. Caught/loss state awaits enemy implementation. |
-| MISSTEP/decision registry | Missing | No arrival-aware choices, branch commitment, confirmation/grace timers, dead-end latch or SHIFT request. |
+| MISSTEP/wrong-route detection | Implemented, automated tests pass; gameplay check needed | `src/misstep_detector.hpp/.cpp` keeps the run-start valid route, arrival-aware junction choice, wrong-route graph depth, normal/dead-end grace, consumed-branch and excursion latches. `src/main.cpp` shows F6 diagnostics and logs one-shot confirmations. No SHIFT request or topology changes; chase escalation awaits enemy AI. |
 | SHIFT | Missing, intentionally deferred until port | No topology transaction, safety validation, cooldown, delayed closure, renderer/collider refresh or rollback. Loop generation is unrelated. |
 | Enemy | Missing | No actor, perception, state machine, navigation or catch condition. |
 | Difficulty/debug/logs | Partial | HUD, seed/metrics, binary console matrix, run-start `debug/start_matrix.txt`, `--validate`, `--samples`, `--inspect-seed`; no config profile mapping, persistent event log, end matrix or equivalent profiler. |
@@ -180,8 +180,8 @@ The audit used the source modules listed below, the local asset inventory, and t
 - [x] Exit proximity, terminal escape, shortest-route tracking and optional debug guide (interactive verification pending).
 - [x] Sprint and stamina (finite mode enabled in C++ for visible testing; Python config currently enables unlimited stamina).
 - [ ] Jump and gravity.
-- [ ] Arrival-specific decisions and branch commitment.
-- [ ] MISSTEP confirmation/grace and dead-end latch.
+- [x] Arrival-specific junction choice and branch commitment for detection (registry certification and SHIFT planning remain pending).
+- [x] MISSTEP confirmation/grace and dead-end latch without chase escalation or SHIFT execution (interactive verification pending).
 - [ ] Atomic SHIFT, cooldown, temporary passage and renderer/collider rollback.
 - [ ] Enemy state machine, perception, navigation and catch.
 - [ ] Difficulty wiring and debug/log parity.
@@ -220,3 +220,17 @@ The console prints an annotated matrix with `S`/`E`; each playable run
 overwrites binary `debug/start_matrix.txt` and annotated
 `debug/start_matrix_visual.txt`. The exit policy and
 fallback order are documented above and in `README.md`.
+
+The detection-only MISSTEP milestone follows `systems/decision_system.py`:
+the valid route and multi-source graph distances are fixed at run start;
+the current route may refresh independently. A junction choice commits only on
+entering an outgoing branch cell. The pending wrong branch survives sub-threshold
+depth, starts normal grace at depth four, or starts dead-end grace earlier.
+Returning to the valid route cancels it. Confirmation consumes the junction
+and branch pair once; the excursion latch clears on returning to the valid
+route. Python tracks previous/current cells, not a full movement history.
+`DecisionSystem._begin_junction` evaluates live neighbors directly; the
+separate decision registry's branch-depth and SHIFT-plan filters are not used
+by that runtime method. The C++ port follows the runtime method. Python's
+1.5-second close-chase grace and graph-distance limit five are recorded but
+inactive until enemy AI exists. No SHIFT scheduling occurs in this milestone.
