@@ -65,6 +65,17 @@ bool PlayerClearOfClosure(const Maze& maze, MazePosition closed,
            std::abs(context.playerWorldZ - centerZ) >= reach;
 }
 
+bool EnemyClearOfClosure(const Maze& maze, MazePosition closed,
+                         const ShiftContext& context) {
+    if (!context.enemyWorldX || !context.enemyWorldZ ||
+        context.enemyRadius <= 0.0f) return true;
+    const float centerX = WorldX(maze, closed, context.cellSize);
+    const float centerZ = WorldZ(maze, closed, context.cellSize);
+    const float reach = context.cellSize * 0.5f + context.enemyRadius;
+    return std::abs(*context.enemyWorldX - centerX) >= reach ||
+           std::abs(*context.enemyWorldZ - centerZ) >= reach;
+}
+
 struct CloseOption {
     MazePosition cell;
     MazePosition clearance;
@@ -158,7 +169,9 @@ bool ShiftSystem::isShiftWall(MazePosition cell) const {
 }
 
 ShiftOutcome ShiftSystem::attempt(const MisstepConfirmed& event,
-                                  const ShiftContext& context) {
+                                  const ShiftContext& context,
+                                  ShiftTrace* trace) {
+    if (trace) trace->candidates.clear();
     const auto started = std::chrono::steady_clock::now();
     ShiftOutcome outcome;
     const auto finish = [&](ShiftOutcome value) {
@@ -214,6 +227,15 @@ ShiftOutcome ShiftSystem::attempt(const MisstepConfirmed& event,
             : std::nullopt;
     const auto commit = [&](Maze candidate, const CloseOption& closed,
                             const OpenOption& opened, int pathLength) {
+        if (trace) {
+            for (auto it = trace->candidates.rbegin();
+                 it != trace->candidates.rend(); ++it) {
+                if (it->closed == closed.cell && it->opened == opened.cell) {
+                    it->selected = true;
+                    break;
+                }
+            }
+        }
         maze_ = std::move(candidate);
         permanentClosed_.push_back(closed.cell);
         lastClosed_ = closed.cell;
@@ -245,32 +267,58 @@ ShiftOutcome ShiftSystem::attempt(const MisstepConfirmed& event,
                 if (attempts++ >= kMaxPairsPerOpenDistance) break;
                 ++outcome.candidatePairsTried;
                 ++outcome.candidatePairsRejected;
+                const auto reject = [&](const std::string& why) {
+                    if (trace) trace->candidates.push_back(
+                        {closed.cell, opened.cell, distance, why});
+                };
+                std::string validationReason;
                 auto candidate = maze_.shiftedCopy(closed.cell, opened.cell,
-                                                   player);
+                                                   player,
+                                                   trace ? &validationReason : nullptr);
                 if (!candidate) {
                     ++outcome.topologyRejections;
+                    reject(validationReason);
                     continue;
                 }
-                if (OpenNeighbors(*candidate, opened.cell) < 2) continue;
+                if (OpenNeighbors(*candidate, opened.cell) < 2) {
+                    reject("opened cell has fewer than two walkable neighbors");
+                    continue;
+                }
                 const auto newPath = FindShortestPath(*candidate, player,
                                                       candidate->exit());
-                if (newPath.empty() || newPath == oldPath ||
-                    (oldPath.size() > 1 &&
-                     (newPath.size() - 1) * 100 <
-                         (oldPath.size() - 1) * 70)) continue;
+                if (newPath.empty()) { reject("player-to-exit route missing"); continue; }
+                if (newPath == oldPath) { reject("player-to-exit route unchanged"); continue; }
+                if (oldPath.size() > 1 &&
+                    (newPath.size() - 1) * 100 < (oldPath.size() - 1) * 70) {
+                    reject("new route is shorter than 70% of old route");
+                    continue;
+                }
                 if (context.enemyCell &&
                     candidate->isWalkable(context.enemyCell->x,
                                           context.enemyCell->y) &&
                     FindShortestPath(*candidate, *context.enemyCell, player)
-                        .empty()) continue;
+                        .empty()) {
+                    reject("enemy-to-player route disconnected");
+                    continue;
+                }
                 foundLogicalPair = true;
                 if (!PlayerClearOfClosure(maze_, closed.cell,
-                                          closed.clearance, context)) continue;
+                                          closed.clearance, context)) {
+                    reject("player physical footprint overlaps closure");
+                    continue;
+                }
+                if (!EnemyClearOfClosure(maze_, closed.cell, context)) {
+                    reject("enemy physical footprint overlaps closure");
+                    continue;
+                }
                 const int pathLength = static_cast<int>(newPath.size()) - 1;
                 // ORIGINAL commits the first safe pair in its existing order.
-                if (strategy_ == ShiftStrategy::Original)
+                if (strategy_ == ShiftStrategy::Original) {
+                    if (trace) trace->candidates.push_back(
+                        {closed.cell, opened.cell, distance, "accepted"});
                     return commit(std::move(*candidate), closed, opened,
                                   pathLength);
+                }
 
                 const MazeMetrics& before = *baseline;
                 const MazeMetrics after = candidate->validate().metrics;
@@ -296,6 +344,11 @@ ShiftOutcome ShiftSystem::attempt(const MisstepConfirmed& event,
                     Distance(closed.cell, event.wrongBranch),
                     opened.behind, opened.distance,
                     Distance(closed.cell, player)};
+                if (trace) trace->candidates.push_back({
+                    closed.cell, opened.cell, distance, "valid candidate",
+                    std::apply([](auto... values) {
+                        return std::array<int, 11>{values...};
+                    }, score)});
                 if (!selected || score < selected->score)
                     selected = Selected{std::move(*candidate), closed, opened,
                                         pathLength, score};
@@ -308,6 +361,6 @@ ShiftOutcome ShiftSystem::attempt(const MisstepConfirmed& event,
     if (selected)
         return commit(std::move(selected->maze), selected->closed,
                       selected->opened, selected->pathLength);
-    return fail(foundLogicalPair ? "player footprint blocks local closure" :
+    return fail(foundLogicalPair ? "occupied footprint blocks local closure" :
                                   "no safe visible local pair");
 }

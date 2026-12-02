@@ -3,6 +3,7 @@
 #include "maze.hpp"
 #include "misstep_detector.hpp"
 
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -17,6 +18,9 @@ struct ShiftContext {
     float playerWorldZ = 0.0f;
     float cellSize = 3.0f;
     float playerRadius = 0.64f;
+    std::optional<float> enemyWorldX;
+    std::optional<float> enemyWorldZ;
+    float enemyRadius = 0.0f;
 };
 
 struct ShiftOutcome {
@@ -39,13 +43,28 @@ struct ShiftOutcome {
 
 enum class ShiftStrategy { Original, Quality };
 
+// Optional laboratory instrumentation. A null trace leaves gameplay behavior
+// and candidate ordering unchanged.
+struct ShiftCandidateRecord {
+    MazePosition closed{};
+    MazePosition opened{};
+    int openingTier = 0;
+    std::string result;
+    std::optional<std::array<int, 11>> qualityScore;
+    bool selected = false;
+};
+struct ShiftTrace {
+    std::vector<ShiftCandidateRecord> candidates;
+};
+
 class ShiftSystem {
 public:
     explicit ShiftSystem(Maze& maze,
                          ShiftStrategy strategy = ShiftStrategy::Original)
         : maze_(maze), strategy_(strategy) {}
     ShiftOutcome attempt(const MisstepConfirmed& event,
-                         const ShiftContext& context);
+                         const ShiftContext& context,
+                         ShiftTrace* trace = nullptr);
     void reset();
 
     std::size_t successCount() const { return successCount_; }

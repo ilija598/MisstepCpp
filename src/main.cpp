@@ -5,6 +5,7 @@
 #include "stamina_state.hpp"
 #include "misstep_detector.hpp"
 #include "shift_system.hpp"
+#include "enemy_roam.hpp"
 #include "raylib.h"
 
 #include <algorithm>
@@ -27,6 +28,7 @@ bool RunShiftTests();
 bool RunShiftTopologyAudit();
 bool RunShiftStressTest();
 bool RunShiftQualityAB();
+bool RunEnemyRoamTests();
 
 namespace {
 
@@ -699,6 +701,20 @@ bool RunLifecycleTests() {
         std::cerr << "Completed-run restart or frozen timer failed.\n";
         return false;
     }
+    lifecycle.advance(1.5);
+    if (!lifecycle.catchPlayer() || !lifecycle.isCaught() ||
+        lifecycle.catchPlayer() || lifecycle.completeRun()) {
+        std::cerr << "Caught transition was not exactly once.\n";
+        return false;
+    }
+    const double caughtTime = lifecycle.elapsedSeconds();
+    lifecycle.advance(10.0);
+    if (lifecycle.elapsedSeconds() != caughtTime ||
+        !lifecycle.requestRestart() || !lifecycle.completeRestart() ||
+        !lifecycle.isPlaying() || lifecycle.elapsedSeconds() != 0.0) {
+        std::cerr << "Caught-run timer or restart failed.\n";
+        return false;
+    }
     lifecycle.close();
     if (lifecycle.state() != GameLifecycleState::Closing ||
         lifecycle.isPlaying() || lifecycle.requestRestart() ||
@@ -706,7 +722,7 @@ bool RunLifecycleTests() {
         std::cerr << "Lifecycle close transition failed.\n";
         return false;
     }
-    std::cout << "PASS: lifecycle start, active/completed restart, timer freeze/reset, "
+    std::cout << "PASS: lifecycle start, active/completed/caught restart, timer freeze/reset, "
                  "run count, duplicate rejection, and close transitions.\n";
     return true;
 }
@@ -965,6 +981,88 @@ void DrawExitMarker(const Maze& maze, const WorldScalePreset& scale,
     DrawCubeWiresV(center, size, {220, 255, 245, 255});
 }
 
+void DrawEnemy(const EnemyRoam& enemy, const WorldScalePreset& scale) {
+    const float ratio = scale.cellSize / kReferenceCellSize;
+    const Vector3 center{enemy.worldX(), 0.9f, enemy.worldZ()};
+    const Vector3 size{0.8f * ratio, 1.8f, 0.8f * ratio};
+    DrawCubeV(center, size, {190, 58, 58, 255});
+    DrawCubeWiresV(center, size, {245, 125, 110, 255});
+}
+
+void DrawEnemyHud(const Maze& maze, const EnemyRoam& enemy,
+                  float playerRadius, bool visible) {
+    DrawText(TextFormat("F7 ENEMY details: %s", visible ? "ON" : "OFF"),
+             24, 242, 16, LIGHTGRAY);
+    if (!visible) return;
+    const MazePosition cell = enemy.currentCell(maze);
+    const auto target = enemy.targetCell();
+    DrawRectangle(14, 263, 460, 352, Fade(BLACK, 0.65f));
+    DrawText(TextFormat("Enemy: %s", enemy.stateName()), 24, 271, 16, RED);
+    DrawText(TextFormat("Cell: (%d,%d)  Target: (%d,%d)", cell.x, cell.y,
+                        target ? target->x : -1, target ? target->y : -1),
+             24, 291, 16, RAYWHITE);
+    DrawText(TextFormat("Waypoint: %d  Remaining: %d  Speed: %.2f",
+                        static_cast<int>(enemy.waypointIndex()),
+                        static_cast<int>(enemy.remainingPathLength()),
+                        enemy.currentSpeed()),
+             24, 311, 16, RAYWHITE);
+    DrawText(TextFormat("Facing: (%.2f, %.2f)",
+                        enemy.facingX(), enemy.facingZ()),
+             24, 331, 16, RAYWHITE);
+    DrawText(TextFormat("Normal vision: %s  Proximity: %s (%.1f)",
+                        enemy.normalVisualDetection() ? "YES" : "NO",
+                        enemy.proximityDetection() ? "YES" : "NO",
+                        enemy.proximityAwarenessDistance()),
+             24, 351, 16, RAYWHITE);
+    DrawText(TextFormat("Player distance: %.2f  LOS blocked: %s",
+                        enemy.distanceToPlayer(),
+                        enemy.lineOfSightBlocked() ? "YES" : "NO"),
+             24, 371, 16, RAYWHITE);
+    DrawText(TextFormat("View: %.1f  FOV: %.0f deg  Spot: %.0f%%",
+                        enemy.viewDistance(), enemy.fieldOfViewDegrees(),
+                        std::min(100.0, enemy.spottingProgress() * 100.0)),
+             24, 391, 16, RAYWHITE);
+    const auto known = enemy.lastKnownPlayerCell();
+    DrawText(TextFormat("Last known: (%d,%d)  Last seen: %.1fs",
+                        known ? known->x : -1, known ? known->y : -1,
+                        enemy.timeSinceLastSeen()),
+             24, 411, 16, RAYWHITE);
+    DrawText(TextFormat("Chase repath: %.2fs",
+                        enemy.chaseRepathCooldown()),
+             24, 431, 16, RAYWHITE);
+    DrawText(TextFormat("Navigation: %s", enemy.navigationReason().c_str()),
+             24, 451, 16, GOLD);
+    const auto& patrol = enemy.knownPatrolRoute();
+    const auto patrolTarget = enemy.patrolTarget();
+    DrawText(TextFormat("Patrol route: %d cells  End: (%d,%d)",
+                        static_cast<int>(patrol.size()),
+                        patrol.empty() ? -1 : patrol.back().x,
+                        patrol.empty() ? -1 : patrol.back().y),
+             24, 471, 16, LIGHTGRAY);
+    DrawText(TextFormat("Patrol target: (%d,%d)  Source: %s",
+                        patrolTarget ? patrolTarget->x : -1,
+                        patrolTarget ? patrolTarget->y : -1,
+                        enemy.knowledgeSourceName()),
+             24, 491, 16, LIGHTGRAY);
+    const auto sighting = enemy.lastVisualCell();
+    const auto snapshot = enemy.shiftSnapshotCell();
+    DrawText(TextFormat("Last sight: (%d,%d)  Snapshot: (%d,%d)",
+                        sighting ? sighting->x : -1,
+                        sighting ? sighting->y : -1,
+                        snapshot ? snapshot->x : -1,
+                        snapshot ? snapshot->y : -1),
+             24, 511, 16, LIGHTGRAY);
+    DrawText(TextFormat("Snapshot age: %.1fs  Target: %s",
+                        enemy.snapshotAge(),
+                        enemy.targetIsObserved() ? "OBSERVED" : "REMEMBERED"),
+             24, 531, 16, LIGHTGRAY);
+    DrawText(TextFormat("Capture reach: %.2f", enemy.captureDistance(playerRadius)),
+             24, 551, 16, LIGHTGRAY);
+    DrawText(TextFormat("Confirmed visual contact: %s",
+                        enemy.hasConfirmedVisualContact() ? "YES" : "NO"),
+             24, 571, 16, LIGHTGRAY);
+}
+
 void DrawRouteGuide(const Maze& maze, const RouteTracker& route,
                     const WorldScalePreset& scale) {
     const std::vector<MazePosition>& path = route.path();
@@ -1197,6 +1295,9 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "--shift-test") {
         return RunShiftTests() ? 0 : 1;
     }
+    if (argc > 1 && std::string(argv[1]) == "--enemy-test") {
+        return RunEnemyRoamTests() ? 0 : 1;
+    }
     if (argc > 1 && std::string(argv[1]) == "--shift-audit") {
         return RunShiftTopologyAudit() ? 0 : 1;
     }
@@ -1268,21 +1369,31 @@ int main(int argc, char** argv) {
         MisstepDetector misstep;
         misstep.reset(maze, maze.start());
         ShiftSystem shift(maze);
+        EnemyRoam enemy;
+        enemy.reset(maze, maze.seed(), kWorldScales[scaleIndex].cellSize);
+        std::cout << "[ENEMY] Spawn: (" << enemy.spawnCell().x << ','
+                  << enemy.spawnCell().y << ") state=ROAM\n";
         bool mouseCaptured = true;
         bool showStats = true;
         bool showRouteGuide = true;
         bool showMisstepDebug = true;
+        bool showEnemyDebug = true;
         DisableCursor();
 
         while (!WindowShouldClose()) {
             const float frameDelta = GetFrameTime();
             const float dt = std::min(frameDelta, 0.05f);
+            EnemyPlayerPosition previousPlayer{
+                playerPosition.x, playerPosition.z};
+            EnemyPlayerPosition previousEnemy{
+                enemy.worldX(), enemy.worldZ()};
 
             if (IsKeyPressed(KEY_F1)) {
                 showStats = !showStats;
             }
             if (IsKeyPressed(KEY_F5)) showRouteGuide = !showRouteGuide;
             if (IsKeyPressed(KEY_F6)) showMisstepDebug = !showMisstepDebug;
+            if (IsKeyPressed(KEY_F7)) showEnemyDebug = !showEnemyDebug;
 
             if (IsKeyPressed(KEY_R) || IsKeyPressed(KEY_T)) {
                 const bool newSeed = IsKeyPressed(KEY_R);
@@ -1302,6 +1413,13 @@ int main(int argc, char** argv) {
                     route.update(maze, maze.start());
                     misstep.reset(maze, maze.start());
                     shift.reset();
+                    enemy.reset(maze, maze.seed(),
+                                kWorldScales[scaleIndex].cellSize);
+                    previousPlayer = {playerPosition.x, playerPosition.z};
+                    previousEnemy = {enemy.worldX(), enemy.worldZ()};
+                    std::cout << "[ENEMY] Spawn: (" << enemy.spawnCell().x
+                              << ',' << enemy.spawnCell().y
+                              << ") state=ROAM\n";
                     if (!mouseCaptured) {
                         DisableCursor();
                         mouseCaptured = true;
@@ -1330,6 +1448,9 @@ int main(int argc, char** argv) {
                     ApplyWorldScale(maze, kWorldScales[scaleIndex],
                                     kWorldScales[requestedScale], playerPosition);
                     scaleIndex = requestedScale;
+                    enemy.setCellSize(kWorldScales[scaleIndex].cellSize);
+                    previousPlayer = {playerPosition.x, playerPosition.z};
+                    previousEnemy = {enemy.worldX(), enemy.worldZ()};
                 }
 
                 if (mouseCaptured) {
@@ -1385,13 +1506,18 @@ int main(int argc, char** argv) {
                                   << event->wrongBranch.x << ','
                                   << event->wrongBranch.y << ")\n";
                         const ShiftContext context{
-                            current, misstep.previousCell(), std::nullopt,
+                            current, misstep.previousCell(),
+                            enemy.currentCell(maze),
                             playerPosition.x, playerPosition.z,
                             kWorldScales[scaleIndex].cellSize,
-                            PlayerRadius(kWorldScales[scaleIndex])};
+                            PlayerRadius(kWorldScales[scaleIndex]),
+                            enemy.worldX(), enemy.worldZ(),
+                            enemy.collisionRadius()};
                         const MazeValidation beforeShift = maze.validate();
                         const ShiftOutcome result = shift.attempt(*event, context);
                         if (result.success) {
+                            enemy.onTopologyChanged(maze);
+                            enemy.onShiftAlert(maze, current);
                             route.reset();
                             route.update(maze, current);
                             misstep.recalculatePath(maze, current,
@@ -1402,6 +1528,20 @@ int main(int argc, char** argv) {
                                            MatrixPath("end_matrix.txt"), std::cout);
                     }
                 }
+            }
+            if (lifecycle.isPlaying())
+                enemy.update(maze, dt, EnemyPlayerPosition{
+                    playerPosition.x, playerPosition.z});
+            if (lifecycle.isPlaying() && enemy.sweptContact(
+                    maze, previousEnemy, previousPlayer,
+                    {playerPosition.x, playerPosition.z},
+                    PlayerRadius(kWorldScales[scaleIndex])) &&
+                lifecycle.catchPlayer()) {
+                std::cout << "ENEMY_CAUGHT_PLAYER survival="
+                          << lifecycle.elapsedSeconds() << "s\n";
+                if (mouseCaptured) { EnableCursor(); mouseCaptured = false; }
+            }
+            if (lifecycle.isPlaying()) {
                 const MazePosition exit = maze.exit();
                 const Vector3 exitPosition = CellWorldPosition(
                     maze, exit.x, exit.y, kWorldScales[scaleIndex], 1.0f);
@@ -1409,10 +1549,7 @@ int main(int argc, char** argv) {
                                           exitPosition.x, exitPosition.z,
                                           kExitReachDistance) &&
                     lifecycle.completeRun()) {
-                    if (mouseCaptured) {
-                        EnableCursor();
-                        mouseCaptured = false;
-                    }
+                    if (mouseCaptured) { EnableCursor(); mouseCaptured = false; }
                     std::cout << "[GAME] Escaped in "
                               << lifecycle.elapsedSeconds() << " seconds.\n";
                 }
@@ -1438,6 +1575,7 @@ int main(int argc, char** argv) {
             BeginMode3D(camera);
             DrawMaze(maze, kWorldScales[scaleIndex], shift);
             DrawExitMarker(maze, kWorldScales[scaleIndex], lifecycle.isCompleted());
+            DrawEnemy(enemy, kWorldScales[scaleIndex]);
             if (showRouteGuide) DrawRouteGuide(maze, route, kWorldScales[scaleIndex]);
             EndMode3D();
 
@@ -1496,12 +1634,15 @@ int main(int argc, char** argv) {
             DrawMisstepHud(misstep, showMisstepDebug);
             DrawCooldownHud(misstep);
             DrawShiftHud(shift);
+            DrawEnemyHud(maze, enemy,
+                         PlayerRadius(kWorldScales[scaleIndex]),
+                         showEnemyDebug);
             if (!mouseCaptured) {
                 DrawText("Mouse released - click to capture", 26,
                          showStats ? 229 : 153, 18, GOLD);
             }
-            if (lifecycle.isCompleted()) {
-                const char* title = "YOU ESCAPED";
+            if (lifecycle.isCompleted() || lifecycle.isCaught()) {
+                const char* title = lifecycle.isCaught() ? "CAUGHT" : "YOU ESCAPED";
                 const int titleSize = 56;
                 const int titleWidth = MeasureText(title, titleSize);
                 DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
@@ -1509,7 +1650,9 @@ int main(int argc, char** argv) {
                 DrawText(title, (GetScreenWidth() - titleWidth) / 2,
                          GetScreenHeight() / 2 - 82, titleSize, RAYWHITE);
                 const char* elapsed = TextFormat(
-                    "Escape time: %.2f seconds", lifecycle.elapsedSeconds());
+                    "%s: %.2f seconds",
+                    lifecycle.isCaught() ? "Survival time" : "Escape time",
+                    lifecycle.elapsedSeconds());
                 DrawText(elapsed, GetScreenWidth() / 2 - MeasureText(elapsed, 24) / 2,
                          GetScreenHeight() / 2 - 10, 24, GOLD);
                 const char* restart = "R: new maze   T: replay this seed";

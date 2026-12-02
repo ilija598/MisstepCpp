@@ -1,5 +1,7 @@
 # SHIFT stress test and topology degradation analysis
 
+**Historical results below:** The 2026-12-02 MSVC Debug rerun passed all topology invariants and reported 2,922 successful SHIFTs and 78 failures across the same 3,000 confirmations. The table below records the earlier 2026-10-17 run. Subsequent MISSTEP detector fixes changed the deterministic event sequence, so the earlier aggregate values should not be presented as current results.
+
 Date: 2026-10-17. The Python/Ursina project was read only. This test did not change maze generation, SHIFT candidate ordering or acceptance, MISSTEP thresholds, cooldown, movement, stamina, or collision rules.
 
 ## Reproduce and data

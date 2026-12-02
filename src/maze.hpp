@@ -74,7 +74,8 @@ public:
     // Builds and validates a separate complete topology; the caller commits
     // the returned maze only after physical clearance also succeeds.
     std::optional<Maze> shiftedCopy(MazePosition closed, MazePosition opened,
-                                    MazePosition player) const;
+                                    MazePosition player,
+                                    std::string* rejection = nullptr) const;
 
 private:
     int width_;

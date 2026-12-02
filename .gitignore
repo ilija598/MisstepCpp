@@ -5,6 +5,15 @@
 /CMakeFiles/
 /CMakeCache.txt
 CMakeUserPresets.json
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.vcxproj
+*.vcxproj.filters
+*.sln
+cmake_install.cmake
 
 # Generated binaries and symbols
 *.exe
@@ -17,14 +26,21 @@ CMakeUserPresets.json
 *.o
 *.so
 *.dylib
+*.zip
+*.7z
+*.rar
 
 # Generated diagnostics and temporary files
 /debug/
+/lab_output/
 *.log
 *.tmp
 *.temp
 *.bak
 *~
+*.csv
+Thumbs.db
+.DS_Store
 
 # Local secrets
 .env

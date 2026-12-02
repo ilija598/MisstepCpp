@@ -1,6 +1,6 @@
 # MISSTEP Python to C++ Migration Plan
 
-This document records the initial source audit and the C++ parity roadmap. The Python/Ursina project at `C:\Users\ilija\Desktop\Misstep` is the behavioral reference. C++ implementation work belongs in `C:\Users\ilija\Desktop\Misstep CPP`.
+This document records the initial source audit and the C++ parity roadmap. The sibling Python/Ursina project is the behavioral reference. C++ implementation work belongs in this repository.
 
 The audit used the source modules listed below, the local asset inventory, and the current C++ sources. No Python files were modified and no debug logs were read. Findings describe inspected implementation, not guaranteed interactive parity.
 
@@ -45,12 +45,12 @@ The audit used the source modules listed below, the local asset inventory, and t
 | Floor/walls | Implemented, gameplay check needed | Raylib floor and gray wall cubes. No textures, wall frames/chunking, dynamic collision rebuild or production renderer parity. |
 | Start | Implemented, basic check | Spawn uses maze start and faces an adjacent walkable cell. |
 | Exit/route | Implemented, automated tests pass; gameplay check needed | `src/route_tracker.hpp/.cpp` provides BFS shortest paths, centered world-to-cell mapping, cell-change route refresh and the Python XZ threshold. `src/main.cpp` draws a raylib primitive marker, completes the run and optionally draws the route. The live guide updates on cell changes and rebuilds after committed SHIFT. |
-| Lifecycle/restart | Implemented, automated tests pass; gameplay check needed | `src/game_lifecycle.hpp` models Playing/Completed/RestartPending/Closing and freezes/resets elapsed time. R starts a new seed and T replays the current seed, including from Completed. Caught/loss state awaits enemy implementation. |
+| Lifecycle/restart | Implemented, automated tests pass; gameplay check needed | `src/game_lifecycle.hpp` models Playing/Completed/Caught/RestartPending/Closing and freezes/resets elapsed time. R starts a new seed and T replays the current seed, including from Completed and Caught. |
 | MISSTEP/wrong-route detection | Implemented, automated tests pass; gameplay check needed | `src/misstep_detector.hpp/.cpp` keeps a fixed reference route until successful SHIFT, tracks current graph depth, re-arms an unconfirmed junction after retreat, applies normal/dead-end grace, and separates consumed branches from the 15-second cooldown. `src/main.cpp` shows F6 state and one-shot confirmation/SHIFT diagnostics. Enemy chase escalation remains inactive. |
-| SHIFT | Initial persistent pair port implemented, automated tests pass; gameplay check needed | `src/shift_system.hpp/.cpp` uses Python's ordered local close/open search and validates a temporary grid before atomic commit. Raylib render/collision queries read the live grid; F5 and detection routes rebuild on success. The approved 15-second MISSTEP cooldown starts on confirmation. ORIGINAL remains the gameplay strategy; QUALITY is experimental and exercised only by A/B tests. Enemy occupancy is prepared but inactive. |
-| Enemy | Missing | No actor, perception, state machine, navigation or catch condition. |
+| SHIFT | Initial persistent pair port implemented, automated tests pass; gameplay check needed | `src/shift_system.hpp/.cpp` uses Python's ordered local close/open search and validates a temporary grid before atomic commit. Raylib render/collision queries read the live grid; F5 and detection routes rebuild on success. The approved 15-second MISSTEP cooldown starts on confirmation. ORIGINAL remains the gameplay strategy; QUALITY is experimental and exercised only by A/B tests. Enemy occupied cell and physical footprint are protected from closure. |
+| Enemy route patrol/perception/CHASE/SHIFT alert/capture | Implemented, automated tests pass; gameplay check needed | `src/enemy_roam.hpp/.cpp` fixes the first half of the run-start route as the patrol segment, spawns at its far end, uses live BFS paths and filters former route cells that became walls. Normal range/FOV/wall checks require 0.5 s spotting; separate 2.0-unit 360-degree proximity with clear LOS enters CHASE immediately. Successful SHIFT discloses one player-cell snapshot; path rebuilds never read hidden live coordinates. After reaching memory, a bounded investigation returns to patrol. Swept physical contact enters Caught once. F7 distinguishes vision, proximity and SHIFT knowledge. Route patrol, 120-degree FOV, proximity and bounded investigation are intentional differences from Python. |
 | Difficulty/debug/logs | Partial | HUD, seed/metrics, annotated console matrix, binary and visual run-start snapshots, binary `debug/end_matrix.txt` after SHIFT, transition logs and validation modes exist. Config profile mapping, persistent event log and equivalent profiler remain absent. |
-| Menus/end states/assets/audio | Partial/deferred | Escape message and R/T restart exist; main menu, caught state, restart button, texture/model/audio/animation integration remain absent. |
+| Menus/end states/assets/audio | Partial/deferred | Escape and CAUGHT messages with R/T restart exist; main menu, restart button, texture/model/audio/animation integration remain absent. |
 | LLM/multiplayer | Deferred | Explicitly excluded; no C++ implementation planned here. |
 
 ## 3. Dependency-aware migration order
@@ -183,8 +183,10 @@ The audit used the source modules listed below, the local asset inventory, and t
 - [x] Arrival-specific junction choice and branch commitment for detection (registry certification and SHIFT planning remain pending).
 - [x] MISSTEP confirmation/grace, retreat re-arming, cooldown and dead-end latch; chase escalation remains inactive (interactive verification pending).
 - [x] Atomic persistent SHIFT pair, local safety validation, 15-second MISSTEP cooldown, route refresh and binary end snapshot (interactive verification pending).
-- [ ] Enemy-aware SHIFT occupancy and navigation; temporary-passage helpers are inactive in Python's persistent pair path.
-- [ ] Enemy state machine, perception, navigation and catch.
+- [x] Enemy ROAM spawn/navigation and SHIFT occupancy/footprint protection (interactive verification pending).
+- [x] Enemy wall visibility, spotting, observed-cell CHASE and lost-sight grace (interactive verification pending).
+- [x] Run-start route patrol, one-time committed SHIFT alert, bounded snapshot investigation and physical CAUGHT state (interactive verification pending).
+- [ ] Full enemy INVESTIGATE/SEARCH and difficulty behavior; temporary-passage helpers remain inactive in Python's persistent pair path.
 - [ ] Difficulty wiring and debug/log parity.
 - [ ] Complete win/lose UI and cleanup, persistent logging and remaining debug parity; current escape message and matrix snapshots are implemented.
 - [ ] Approved model/texture/audio integration.

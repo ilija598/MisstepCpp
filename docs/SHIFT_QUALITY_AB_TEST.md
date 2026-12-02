@@ -1,5 +1,7 @@
 # SHIFT QUALITY v2: A/B experiment
 
+**Historical results below:** The 2026-12-02 MSVC Debug rerun passed the strategy comparison and topology invariants. Its paired check found 83 differing selected pairs across 200 contexts. The detailed tables below describe the dated 2026-10-17 experiment; rerun the command for current measurements after later detector changes.
+
 Date: 2026-10-17. Build: MSVC x64 Debug, raylib 5.5. Data: `debug/shift_quality_ab.csv` (7,200 rows: 3,200 independent rows per strategy and 800 paired-context rows). Reproduce with `build-vs2022-x64/Debug/misstep_smoke.exe --shift-quality-ab` from the C++ project root. Gameplay still constructs `ShiftSystem(maze)` and therefore uses **ORIGINAL**.
 
 ## Strategies and shared safety

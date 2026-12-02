@@ -5,6 +5,7 @@
 enum class GameLifecycleState {
     Playing,
     Completed,
+    Caught,
     RestartPending,
     Closing,
 };
@@ -17,6 +18,7 @@ public:
     std::uint64_t runNumber() const { return runNumber_; }
     bool isPlaying() const { return state_ == GameLifecycleState::Playing; }
     bool isCompleted() const { return state_ == GameLifecycleState::Completed; }
+    bool isCaught() const { return state_ == GameLifecycleState::Caught; }
     double elapsedSeconds() const { return elapsedSeconds_; }
 
     void advance(double deltaSeconds) {
@@ -29,9 +31,16 @@ public:
         return true;
     }
 
+    bool catchPlayer() {
+        if (!isPlaying()) return false;
+        state_ = GameLifecycleState::Caught;
+        return true;
+    }
+
     bool requestRestart() {
         if (state_ != GameLifecycleState::Playing &&
-            state_ != GameLifecycleState::Completed) return false;
+            state_ != GameLifecycleState::Completed &&
+            state_ != GameLifecycleState::Caught) return false;
         state_ = GameLifecycleState::RestartPending;
         return true;
     }

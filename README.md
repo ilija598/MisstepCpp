@@ -1,90 +1,115 @@
-# MISSTEP C++ / raylib smoke test
+# MISSTEP — Procedural Horror Maze Game
 
-A small Windows prototype for validating the C++20/MSVC toolchain, raylib rendering, first-person controls, wall collision, and seeded procedural maze generation. It is independent of the Python/Ursina game and uses raylib primitives.
+MISSTEP is a playable C++20 and raylib prototype of a first-person horror maze. Each run generates a seeded binary maze. Leaving the correct route can confirm a MISSTEP, which attempts a persistent SHIFT: one passage closes while one wall opens. A deterministic enemy patrols, spots and pursues the player, responds to successful SHIFTs, and can catch the player. Reaching the exit completes the run.
 
-## Requirements
+This repository is under active development. It contains the game, automated regression checks, and a console-only Maze Lab for studying maze generation and SHIFT topology. The original Python/Ursina game is a behavioral reference and is not included here.
 
-- Windows 10 or 11
-- Visual Studio 2022 Build Tools with the x64 C++ toolchain
-- CMake 3.21 or newer
-- Git
-- Network access for the first CMake configure unless raylib 5.5 is already cached
+## Current development status
 
-## Build
+The game has first-person movement and collision, stamina and sprinting, deterministic maze generation, an exit and escape timer, wrong-route detection, atomic SHIFT transactions, enemy patrol/perception/pursuit, and caught/escaped end states. Visuals use raylib primitives and debug overlays. The experimental QUALITY SHIFT ranking is available for comparison; normal gameplay uses ORIGINAL selection.
 
-Open an x64 Native Tools Command Prompt for VS 2022 or PowerShell with the Visual Studio C++ tools available:
+Menus, production art, audio, full enemy search behavior, and broad manual gameplay validation remain unfinished. There is no packaged release or gameplay video in this repository.
 
-    cmake -S . -B build-vs2022-x64 -G "Visual Studio 17 2022" -A x64
-    cmake --build build-vs2022-x64 --config Debug
+## Gameplay and controls
 
-## Run
+Navigate toward the visible exit while managing sprint stamina and avoiding the enemy. A wrong turn can start a grace timer. A confirmed MISSTEP starts a 15-second cooldown and makes one SHIFT attempt. A successful SHIFT permanently changes two cells, updates routes and collision, and alerts the enemy to the player's cell at that moment. The enemy does not receive later hidden positions from that alert.
 
-    .\build-vs2022-x64\Debug\misstep_smoke.exe
+| Control | Action |
+| --- | --- |
+| WASD / mouse | Move / look |
+| Left Shift | Sprint while stamina permits |
+| Esc / left click | Release / recapture mouse |
+| R / T | New seed / restart the same seed |
+| F1 | Maze statistics |
+| F2 / F3 / F4 | Small / Medium / Large development scale; Medium (3.0) is the default |
+| F5 | Toggle the shortest-path debug guide |
+| F6 | Toggle detailed MISSTEP diagnostics |
+| F7 | Toggle enemy diagnostics |
 
-The default maze is 31 by 25 cells. R generates a new seed; T reproduces the current seed. The terminal prints seed, size, start, exit, a row-major matrix (`0` wall, `1` walkable, `S` start, `E` exit), and topology metrics. Each playable run overwrites `debug/start_matrix.txt` with strictly binary rows and `debug/start_matrix_visual.txt` with the annotated rows, each including a final newline. `debug/end_matrix.txt` begins with the same binary topology and is overwritten after each successful SHIFT.
+The route guide and diagnostic overlays are development aids, not intended final presentation.
 
-Run the deterministic validation sweep:
+## Maze generation
 
-    .\build-vs2022-x64\Debug\misstep_smoke.exe --validate
+The binary grid uses **0 = wall** and **1 = walkable**. The production generator uses seeded Growing Tree selection: 50% newest active cell, otherwise a uniformly sampled active cell. It then opens selected walls to reduce dead ends while protecting solid borders and avoiding fully open 2×2 blocks. It evaluates up to 20 attempts against junction, corridor-length, and path requirements, using a deterministic fallback. The exit is selected from reachable interior cells, preferring the bottom-right region and a sufficiently long BFS path when feasible.
 
-Print three fixed-seed samples:
+The generator implementation is in [src/maze_generator.cpp](src/maze_generator.cpp); matrix representation and validation are in [src/maze.cpp](src/maze.cpp). Equal C++ seeds and dimensions reproduce the same matrix and exit. Exact cross-language seed parity with Python is not claimed.
 
-    .\build-vs2022-x64\Debug\misstep_smoke.exe --samples
+## MISSTEP and SHIFT
 
-Inspect a specific 31x25 seed without launching a window or overwriting the run snapshot:
+[src/misstep_detector.cpp](src/misstep_detector.cpp) tracks committed wrong-route decisions against a reference route. The normal threshold is four cells of wrong-route depth; dead ends have a separate confirmation rule. Grace is five seconds. Confirming starts a 15-second cooldown.
 
-    .\build-vs2022-x64\Debug\misstep_smoke.exe --inspect-seed 10839698101351714703
+[src/shift_system.cpp](src/shift_system.cpp) searches local closure/opening pairs in deterministic order. It validates each proposed complete grid before committing either change. Checks include border and start/exit protection, player and enemy occupancy, physical footprint clearance, connectivity, player-to-exit routing, and no fully open 2×2. ORIGINAL accepts the first safe pair. QUALITY ranks safe pairs for an opt-in experiment and is not the gameplay default. See [SHIFT port rules](docs/SHIFT_PORT_RULES.md), the [topology audit](docs/SHIFT_TOPOLOGY_AUDIT.md), [stress test](docs/SHIFT_STRESS_TEST.md), and [QUALITY A/B report](docs/SHIFT_QUALITY_AB_TEST.md).
 
-## Controls
+## Enemy AI
 
-- WASD: move; diagonal movement is normalized
-- Left Shift while moving: sprint while stamina permits
-- Mouse: look around while captured
-- Esc: release the cursor
-- Left-click: capture it again
-- R: generate a new seed
-- T: regenerate the same seed
-- F1: show or hide maze statistics
-- F2: Small scale (CELL_SIZE 1.5, WALL_HEIGHT 3.0)
-- F3: Medium scale (CELL_SIZE 3.0, WALL_HEIGHT 3.0); default
-- F4: Large scale (CELL_SIZE 4.0, WALL_HEIGHT 3.0)
-- F5: toggle the floor-level shortest-route debug guide (on by default)
-- F6: show or hide extra MISSTEP cell, reference revision, active junction/branch, and suppression details (on by default); state and timers remain visible
-- FPS appears in the upper-right corner
+[src/enemy_roam.cpp](src/enemy_roam.cpp) implements seeded patrols along the first half of the original start-to-exit route, BFS waypoint navigation, wall-aware forward vision, a spotting delay, close-range awareness, pursuit of observed locations, limited lost-sight investigation, and physical capture. A successful SHIFT supplies a one-time player-cell snapshot. Paths are rebuilt against the live maze after topology changes. The enemy remains a colored primitive; full SEARCH behavior, models, and animations are not implemented.
 
-The exit is shown as a bright green marker. Reaching within 1.4 world units in X/Z completes the run and freezes movement and the elapsed timer. Press R to start a new maze or T to replay the same seed after escaping. `--route-test` runs headless BFS, grid conversion, exit-distance, and lifecycle checks.
+## Technology and development workflow
 
-MISSTEP detection measures a wrong junction branch against the route fixed at run start. Depth four starts a five-second confirmation; an off-route dead end can start its own five-second confirmation sooner. Returning to the valid route cancels a pending event. Each confirmation starts a 15-second MISSTEP cooldown and makes one SHIFT attempt. SHIFT closes one nearby corridor cell and opens one nearby wall only when the complete pair passes topology and player-clearance checks. A successful closure is tinted red, the F5 guide and route reference rebuild, and the full current maze prints to the console with S/E markers. `debug/end_matrix.txt` records the matching binary topology. Failed attempts print a reason without a new matrix. The original `debug/start_matrix.txt` and `debug/start_matrix_visual.txt` remain the run-start snapshots. `--misstep-test` and `--shift-test` check the detector and transaction separately.
+- C++20, CMake, MSVC x64, and raylib 5.5 (pinned through CMake FetchContent).
+- Raylib primitives for the current 3D game; no external engine framework.
+- OpenAI Codex is the **primary implementation agent**. The human developer handles creative direction, gameplay design, architecture decisions, testing, debugging, validation, and iterative improvements. This repository does not claim that all code was handwritten.
 
-Gameplay uses the ORIGINAL SHIFT candidate strategy. QUALITY is an experimental
-A/B strategy and is not enabled for ordinary runs. See
-`docs/SHIFT_QUALITY_AB_TEST.md` and `docs/MIGRATION_PLAN.md` for results and
-the current known issues.
+## Build on Windows
 
-Exit placement first considers reachable interior cells in the bottom quarter of interior rows and the right half of interior columns, with BFS distance at least 26. For 31x25, this means `x >= 16` and `y >= 18`, excluding the border. Within the selected candidate group, the greatest BFS distance wins; ties use greater Manhattan distance, then squared Euclidean distance, then `(y,x)`. If the preferred group is empty, fallback order is: any interior cell meeting the 26-step minimum; then any reachable cell in the preferred region; then any reachable interior cell. Each fallback is labeled in the metrics. The exit selection never changes the binary grid. `--validate` reports exit-region failures and placement fallbacks separately from generator-quality fallbacks.
+Requirements: Windows 10/11, Visual Studio 2022 Build Tools with the C++ x64 toolchain, CMake 3.21+, and Git. The first configure needs network access to obtain raylib 5.5 unless CMake has cached it. From the repository root in PowerShell:
 
-The HUD reports the active scale, CELL_SIZE, and WALL_HEIGHT. Switching scale preserves the player's continuous grid-space location and does not regenerate the maze. Movement speed and collision radius scale with cell size; eye height and mouse sensitivity remain fixed. Movement checks collisions separately on the X and Z axes so the player can slide along walls.
+```powershell
+cmake -S . -B build-vs2022-x64 -G "Visual Studio 17 2022" -A x64
+cmake --build build-vs2022-x64 --config Debug
+```
 
-## Stamina
+No full Visual Studio IDE is required.
 
-The C++ player uses the approved stamina v2 rules: walking speed 5, maximum sprint speed 8, maximum stamina 100%, and normal sprint drain 25 points/second. At or below 50%, the player is FATIGUED and sprint drain becomes 31.25 points/second (125%). While sprinting, speed is `walkSpeed + (maxSprintSpeed - walkSpeed) × clamp(stamina / 100, 0.5, 1.0)`: 8 at full stamina, 7.25 at 75%, and 6.5 at or below 50%. FATIGUED walking remains speed 5.
+## Run the game
 
-At zero, the player becomes EXHAUSTED, moves at speed 3.5, and cannot sprint. Holding Shift freezes recovery; releasing it restores 5 points/second. The player remains EXHAUSTED at exactly 25% and transitions to FATIGUED above 25%. Sprint requires a fresh Shift press after recovery. Outside exhaustion, regeneration remains 18 points/second after a 1-second delay without sprinting. The HUD shows the state, stamina percentage, and effective world speed. It resets on R/T restart and remains visible after escape. `--stamina-test` covers state transitions and frame-time scaling.
+```powershell
+.\build-vs2022-x64\Debug\misstep_smoke.exe
+```
 
-Python's current `UNLIMITED_STAMINA = True` is a testing setting that keeps the bar full. C++ uses finite stamina for this playable milestone so sprint drain and recovery can be evaluated. The existing scale presets still multiply both walk and sprint speed by `CELL_SIZE / 3.0`.
+## Run the standalone Maze Lab
 
-## Generator behavior
+The console lab links the **same** maze generator, route model, MISSTEP detector, and SHIFT transaction code as the game. It reports graph metrics, candidate decisions, matrix diffs, and reproducible events without raylib.
 
-The binary grid uses 0 for walls and 1 for walkable cells. Growing Tree uses the Python selection rule: choose the newest active cell with 50% probability; otherwise choose a uniformly sampled active cell. Neighbor order is north, south, west, east. The C++ PRNG is std::mt19937_64 with a stable bounded sampler. Equal C++ seeds and dimensions reproduce the same maze; exact Python seed parity is not expected.
+```powershell
+.\build-vs2022-x64\Debug\misstep_maze_lab.exe --seed 12622638950133811360
+```
 
-After the spanning-tree phase, loop openings target removal of 15% of the initial dead ends using Python-compatible ties-to-even rounding. Candidates must be interior walls between exactly opposite walkable neighbors, touch a current dead end, reduce the dead-end count by a positive amount no greater than the remaining target, and avoid fully open 2x2 blocks. Candidates are shuffled deterministically. Openings are spaced more than two Manhattan cells apart when possible; when no spaced candidate remains, selection falls back to the full candidate list.
+In the lab, **Enter** attempts one simulated MISSTEP and SHIFT; **R** starts a new seed, **T** repeats the seed, **M** prints the current matrix, and **Q** quits. For a raylib-free lab build, configure with `-DMISSTEP_BUILD_GAME=OFF`. See [Maze Lab documentation](docs/MAZE_LAB.md). The `za stojceta/` folder is a copied researcher handoff; `src/` is the canonical implementation.
 
-Generation retries up to 20 times. A candidate passes when its farthest reachable path meets the configured minimum, its junction count meets the Python size-dependent threshold, and its longest corridor stays within the Python limit. The minimum junction count is zero when either dimension is under 19; otherwise it is max(8, logical_cells / 8). The corridor limit is 14 unless both dimensions are at least 19, when it is 16. If no attempt passes, the best candidate is selected by the Python score: path requirement met, then junctions times 10 minus longest corridor, then farthest-path length. The selected exit can have a shorter route than the farthest reachable cell because of the preferred region. The interactive game uses the 26-step minimum exit path from Python config.py when feasible.
+## Automated checks
 
-C++ accepts dimensions of at least 3, including rectangular and even sizes. Python requires odd dimensions of at least 5. For even C++ dimensions, the Growing Tree lattice still uses odd-indexed nodes; any unmatched interior strip remains wall and the outer boundary stays closed. The default C++ maze is 31 by 25, with square world-space cells.
+Run these from the repository root after building:
 
-## Validation and metrics
+```powershell
+.\build-vs2022-x64\Debug\misstep_smoke.exe --validate
+.\build-vs2022-x64\Debug\misstep_smoke.exe --route-test
+.\build-vs2022-x64\Debug\misstep_smoke.exe --stamina-test
+.\build-vs2022-x64\Debug\misstep_smoke.exe --misstep-test
+.\build-vs2022-x64\Debug\misstep_smoke.exe --shift-test
+.\build-vs2022-x64\Debug\misstep_smoke.exe --enemy-test
+.\build-vs2022-x64\Debug\misstep_smoke.exe --lifecycle-test
+.\build-vs2022-x64\Debug\misstep_smoke.exe --matrix-test
+.\build-vs2022-x64\Debug\misstep_maze_lab.exe --self-test
+```
 
-The validation sweep checks 600 seeds at 5x5, 7x9, 15x15, 21x17, 31x25, and 32x24. It verifies repeatability, closed boundaries, connected walkable cells, start-to-exit reachability, exit-zone priority, cycle-rank correctness, dead-end-removal limits, no open 2x2 blocks, and bounds handling. The output reports dead-end ratio, junctions, independent cycles, longest corridor, shortest path, generation attempts, exit-region failures, placement fallbacks, and generator-quality fallbacks. `--matrix-test` checks binary serialization and overwrite behavior.
+`--validate` checks 600 generated mazes. Additional `--shift-audit`, `--shift-stress-test`, and `--shift-quality-ab` modes produce analysis data under ignored `debug/`.
 
-A dead end has exactly one orthogonal walkable neighbor; a junction has at least three. Independent cycles in a connected maze are E - V + 1. Shortest path is the BFS edge count from start to exit. A corridor segment counts grid edges between cells whose degree is not two. Walkable percentage is measured against all grid cells; an open 2x2 is a fully walkable adjacent block.
+## Project structure
+
+| Path | Purpose |
+| --- | --- |
+| `src/main.cpp` | Game entry point, raylib loop, rendering, and integration |
+| `src/maze_generator.cpp`, `src/maze.cpp` | Generation, matrix, and topology validation |
+| `src/misstep_detector.cpp`, `src/shift_system.cpp` | Wrong-route confirmation and SHIFT |
+| `src/enemy_roam.cpp`, `src/stamina_state.hpp` | Enemy behavior and stamina |
+| `src/*_tests.cpp` | Regression suites |
+| `tools/maze_lab_main.cpp` | Standalone mathematical lab |
+| `docs/` | Migration notes and topology studies |
+| `za stojceta/` | Copied source and reports for independent mathematical review |
+
+Generated builds and matrix logs are ignored by Git.
+
+## Known limitations
+
+This is a development prototype with primitive graphics and debug-heavy HUD. Enemy investigation is bounded and does not implement a full SEARCH mode. The QUALITY SHIFT experiment is not enabled in ordinary play. An observed dead-end MISSTEP confirmation at depth 1 after a prior depth 4 has not been reproduced with a complete movement trace; see [migration notes](docs/MIGRATION_PLAN.md). Automated checks do not replace extended manual first-person playtesting. No open-source license has been selected yet.
